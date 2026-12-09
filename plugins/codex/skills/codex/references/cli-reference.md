@@ -1,6 +1,6 @@
 # Codex CLI reference
 
-The default `gpt-6.2-sol` at `xhigh` was tested on **codex-cli 0.171.0** on 2026-11-22.
+The default `gpt-6.2-sol` at `xhigh` was tested on **codex-cli 0.174.0** on 2026-12-08.
 Use `--help` on the exact subcommand to check its flags after an upgrade.
 
 ## Subcommands worth knowing
@@ -47,9 +47,68 @@ Use `--help` on the exact subcommand to check its flags after an upgrade.
 Removed: **`--full-auto` no longer exists.** `--sandbox workspace-write` is the
 apply-edits mode.
 
+With `--approve-for-me`, leave out `-c 'approval_policy="never"'` (under `never` Codex
+makes no approval request, so the auto-reviewer never runs) and `--sandbox`: exec
+refuses the pair with `the argument '--approve-for-me' cannot be used with '--sandbox
+<SANDBOX_MODE>'` (0.174.0). See "Approval policy" below.
+
 Ask the user before `--sandbox danger-full-access` or
 `--dangerously-bypass-approvals-and-sandbox`. Never use the latter outside an externally
 sandboxed environment, and treat `--dangerously-bypass-hook-trust` the same way.
+
+## Approval policy (changed in 0.174.0)
+
+`codex exec` has no human to ask. Up to 0.171.0 it forced `approval_policy` to `never`
+([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L642)),
+except when the resolved approvals reviewer was `auto_review`: then `build_exec_config`
+rebuilt the config without that override, so requests went to the auto-reviewer
+([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L854-L886)).
+From 0.174.0 it forces `never` only under `--dangerously-bypass-approvals-and-sandbox`
+([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/lib.rs#L651))
+and otherwise takes the config's policy, `on-request` by default. With a human reviewer
+(the default) the banner reads `approval: on-request`, stderr carries `WARNING: This
+thread is configured to ask a human for approval`, and exec rejects every approval
+request Codex makes. With `auto_review` there is no warning and requests go to the
+auto-reviewer
+([exec/src/approval_warning.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/approval_warning.rs#L13)).
+
+The skill always passes `-c 'approval_policy="never"'` on read-only runs and reviews:
+under `never` Codex makes no escalation request, so an auto-reviewer cannot approve one
+and the run stays read-only. On edit runs it passes the flag unless auto-review is in use,
+and then leaves it out, as 0.171.0 did: under `never` the auto-reviewer would never run.
+The reviewer value is `auto_review`, with the alias `guardian_subagent`
+([protocol/src/config_types.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/config_types.rs)).
+
+`--approve-for-me` adds `approvals_reviewer="auto_review"`,
+`approval_policy="on-request"` and `sandbox_mode="workspace-write"`
+([cli/src/main.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/cli/src/main.rs#L3330-L3340)).
+It is an option of `codex exec` itself: `codex exec --approve-for-me resume ...` parses,
+`codex exec resume --approve-for-me` is refused (0.174.0). On 2026-12-08,
+`codex exec --approve-for-me` without `--sandbox` ran with `approval: on-request`,
+`sandbox: workspace-write [workdir, /tmp, $TMPDIR]` and no warning.
+
+A config can set `approvals_reviewer` from the user file, a `-p` profile, a project's
+`.codex/` folder, or a managed layer (system, MDM, enterprise)
+([config_layer_source.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_layer_source.rs#L10-L29)).
+Project folders are read from the working directory up to the project root, whose
+default marker is `.git`, and only when the folder is trusted
+([config/src/loader/mod.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L1903-L1940)).
+SKILL.md's auto-review check reads the same files; managed layers stay out of its reach.
+
+Codex saves an explicitly passed approval policy with the thread ("Only explicit approval
+choices should override the source thread",
+[exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/lib.rs#L1642-L1700)).
+0.171.0 sent the forced `never` the same way. A skill session resumed in the TUI may
+therefore keep `never` (not tested); pass `-c 'approval_policy="..."'` to `codex resume`
+to choose. For the same reason, resuming or forking an auto-review session with an
+explicit `never` would replace its saved policy: leave the flag out there.
+
+Tested on 0.174.0 (2026-12-08) with `codex exec` and
+`codex exec resume`: each banner read `approval: never` and the warning was gone. Forks and
+reviews were not run; they take the same `-c` overrides. Standalone `codex review` runs
+through the same `codex_exec::run_main`
+([cli/src/main.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/cli/src/main.rs#L1246-L1267)),
+and `exec resume`, `exec fork` and `exec review` all accept `-c`.
 
 ## `codex review` flags
 
@@ -58,11 +117,12 @@ or a positional custom prompt). Include the scope in the custom prompt if you al
 need to give specific instructions. Use `-` to read the prompt from stdin.
 
 `codex exec review` accepts `-m` and `-o`. Pin the skill defaults with `-m gpt-6.2-sol`,
-`-c 'review_model="gpt-6.2-sol"'`, and `-c 'model_reasoning_effort="xhigh"'`. Set the
-sandbox with `-c 'sandbox_mode="read-only"'`. The review thread reads `review_model`
-before falling back to the parent model. [Codex CLI source](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/src/session/review.rs)
+`-c 'review_model="gpt-6.2-sol"'`, `-c 'model_reasoning_effort="xhigh"'` and
+`-c 'approval_policy="never"'`. Set the sandbox with `-c 'sandbox_mode="read-only"'`.
+The review thread reads `review_model` before falling back to the parent model. [Codex CLI source](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/session/review.rs)
 
-For standalone `codex review`, use `-c 'model="gpt-6.2-sol"'` in place of `-m`.
+For standalone `codex review`, use `-c 'model="gpt-6.2-sol"'` in place of `-m`, and pass
+the same `-c` overrides.
 Use `codex exec review` when you need `-o` to capture the final message.
 
 ## `codex exec resume` and `fork`
@@ -71,7 +131,10 @@ Both subcommands take `-m`, `-c`, `-o`, and `--skip-git-repo-check`. Pass
 `-c 'sandbox_mode="..."'` to set the sandbox. `resume` accepts `--last` and `--all`.
 `fork` requires the saved session ID.
 
-Pass the model, reasoning effort, and sandbox explicitly on every resume. Earlier
+Pass the model, reasoning effort and sandbox explicitly on every resume, and
+`approval_policy="never"` when the original run passed it (leave it out for an
+auto-review session). The 0.174.0 warning names `codex exec resume` as the place to change a
+thread's saved approval policy. Earlier
 CLI versions applied current config defaults to resumed sessions when flags were
 omitted. Check the banner for the settings used.
 
@@ -84,9 +147,9 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
 - Default to `2>/dev/null`; on a non-zero exit, rerun once with `2>&1` to capture the
   error. Suppressing stderr hides failures, so never leave it suppressed while debugging.
 - If stdin is piped _and_ a prompt argument is given, stdin is appended as an extra
-  `<stdin>` block — hence `</dev/null` on every argument-form invocation. 0.153.4 still
-  prints `Reading additional input from stdin...` to stderr even with `</dev/null`; that
-  line is noise, not a sign the redirect failed.
+  `<stdin>` block — hence `</dev/null` on every argument-form invocation. 0.174.0 still
+  prints `Reading additional input from stdin...` to stderr even with `</dev/null` (first
+  seen on 0.153.4); that line is noise, not a sign the redirect failed.
 
 ## Auth and failure modes
 
@@ -124,5 +187,6 @@ for m in d['models']:
 ```
 
 The CLI flags override the corresponding defaults in `~/.codex/config.toml`.
-The skill passes `-m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"'` each time,
-with `review_model` set explicitly for reviews.
+The skill passes `-m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"'` each time, with
+`review_model` set explicitly for reviews, and `-c 'approval_policy="never"'` as
+"Approval policy" above says.
