@@ -21,8 +21,8 @@ before any change is made.**
 
 3. **Stop and wait for explicit user review before implementing anything.** After
    presenting the findings, do not edit production code, write tests, spawn implementation
-   subagents, or rerun Codex with `--sandbox workspace-write`. Wait for the user to say
-   which findings to act on.
+   subagents, or rerun Codex in an edit mode (`--sandbox workspace-write` or
+   `--approve-for-me`). Wait for the user to say which findings to act on.
 
    This holds even when the user pre-authorised the work ("review it and then fix it"). A
    review that surfaces new concerns invalidates the earlier go-ahead, because the user

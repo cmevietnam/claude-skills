@@ -44,8 +44,8 @@ Use `--help` on the exact subcommand to check its flags after an upgrade.
 | `--approve-for-me`                 | Route approval requests through automatic review under `workspace-write` |
 | `--color <always\|never\|auto>`    | Output colour                                                            |
 
-Removed: **`--full-auto` no longer exists.** `--sandbox workspace-write` is the
-apply-edits mode.
+Removed: **`--full-auto` no longer exists.** Edits run with `--sandbox workspace-write`,
+or with `--approve-for-me` under auto-review.
 
 With `--approve-for-me`, leave out `-c 'approval_policy="never"'` (under `never` Codex
 makes no approval request, so the auto-reviewer never runs) and `--sandbox`: exec
@@ -92,16 +92,26 @@ A config can set `approvals_reviewer` from the user file, a `-p` profile, a proj
 ([config_layer_source.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_layer_source.rs#L10-L29)).
 Project folders are read from the working directory up to the project root, whose
 default marker is `.git`, and only when the folder is trusted
-([config/src/loader/mod.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L1903-L1940)).
-SKILL.md's auto-review check reads the same files; managed layers stay out of its reach.
+([config/src/loader/mod.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L1903-L1940)):
+an untrusted folder's config is "loaded but disabled". Trust is a `[projects."<path>"]`
+entry with `trust_level = "trusted"`, looked up for the folder, the project root, and in
+a linked worktree the main checkout's root
+([loader/mod.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L1137-L1175)).
+SKILL.md's auto-review check reads the same files and prints the trust entries of the
+folders it walks; managed layers stay out of its reach.
 
 Codex saves an explicitly passed approval policy with the thread ("Only explicit approval
 choices should override the source thread",
 [exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/lib.rs#L1642-L1700)).
-0.171.0 sent the forced `never` the same way. A skill session resumed in the TUI may
-therefore keep `never` (not tested); pass `-c 'approval_policy="..."'` to `codex resume`
-to choose. For the same reason, resuming or forking an auto-review session with an
-explicit `never` would replace its saved policy: leave the flag out there.
+0.171.0 sent the forced `never` the same way. A skill session resumed later may therefore
+keep `never`. The 0.174.0 warning names
+`codex exec resume --config 'approval_policy="..."'` as the way to change it
+([exec/src/approval_warning.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/approval_warning.rs));
+whether `codex resume` (the TUI) applies the same `-c` override is not tested. For the
+same reason, resuming or forking an auto-review session for more edits with an explicit
+`never` would replace its saved policy: leave the flag out there. A read-only resume or
+fork passes `never` anyway: without it the saved `on-request` policy would let the
+auto-reviewer approve an escalation out of the read-only sandbox.
 
 Tested on 0.174.0 (2026-12-08) with `codex exec` and
 `codex exec resume`: each banner read `approval: never` and the warning was gone. Forks and
@@ -131,10 +141,11 @@ Both subcommands take `-m`, `-c`, `-o`, and `--skip-git-repo-check`. Pass
 `-c 'sandbox_mode="..."'` to set the sandbox. `resume` accepts `--last` and `--all`.
 `fork` requires the saved session ID.
 
-Pass the model, reasoning effort and sandbox explicitly on every resume, and
-`approval_policy="never"` when the original run passed it (leave it out for an
-auto-review session). The 0.174.0 warning names `codex exec resume` as the place to change a
-thread's saved approval policy. Earlier
+Pass the model, reasoning effort and sandbox explicitly on every resume. Pass
+`approval_policy="never"` on every read-only resume or fork, and on an edit resume or fork
+when the original run passed it (leave it out for an auto-review edit session). The
+0.174.0 warning names `codex exec resume --config ...` as the place to change a thread's
+saved approval policy or reviewer. Earlier
 CLI versions applied current config defaults to resumed sessions when flags were
 omitted. Check the banner for the settings used.
 
