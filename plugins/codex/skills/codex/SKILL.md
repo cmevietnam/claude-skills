@@ -61,7 +61,7 @@ codex exec --skip-git-repo-check --sandbox read-only \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
   -o /tmp/codex-out.md "your prompt" </dev/null 2>/dev/null
 
-# Apply local edits
+# Apply local edits (when the auto-review check below prints "auto-review: off")
 codex exec --skip-git-repo-check --sandbox workspace-write \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
   -o /tmp/codex-out.md "your prompt" </dev/null 2>/dev/null
@@ -72,11 +72,16 @@ codex exec --skip-git-repo-check --sandbox read-only -C /path/to/repo -m gpt-6-l
   -o /tmp/codex-out.md "your prompt" </dev/null 2>/dev/null
 
 # Authorized edits under auto-review (see Approval policy): no --sandbox, no never flag,
-# and stderr kept, then read
+# stderr kept in a log of its own, then checked
+err=$(mktemp)
 codex exec --skip-git-repo-check --approve-for-me \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' \
-  -o /tmp/codex-out.md "your prompt" </dev/null 2>/tmp/codex-err.log
-grep -nE 'approval:|ask a human for approval' /tmp/codex-err.log
+  -o /tmp/codex-out.md "your prompt" </dev/null 2>"$err"
+if grep -q 'approval: on-request' "$err" && ! grep -q 'ask a human for approval' "$err"; then
+  echo "auto-review in effect"
+else
+  echo "AUTO-REVIEW NOT IN EFFECT ($err)"; grep -n 'approval' "$err"
+fi
 ```
 
 ## Approval policy
@@ -92,68 +97,53 @@ banner reads `approval: never` and the warning is gone.
   makes no escalation request, so the run stays read-only even when the user's setup
   routes requests to an auto-reviewer that could approve one.
 - **Edit runs (`workspace-write`): pass it unless auto-review is in use**: the user asks
-  for it or says they use it, or the check below prints a line. With auto-review, leave
-  the flag out so requests reach the auto-reviewer, as they did on 0.171.0.
+  for it or says they use it, or the check below prints `auto-review: on`. With
+  auto-review, leave the flag out so requests reach the auto-reviewer, as they did on
+  0.171.0.
 - **`--approve-for-me`** turns auto-review on for one run and also sets
   `sandbox_mode="workspace-write"`; `codex exec` refuses it together with `--sandbox`
   (tested on 0.174.0). Use it only when the user asks for it on an authorized edit run,
   in place of `--sandbox workspace-write` and the never flag; never on a read-only run or
-  a review. It goes before any subcommand (`codex exec --approve-for-me resume ...`);
-  after `resume` it is refused.
-- **Resumes and forks: read-only ones always pass the never flag**, whatever the original
-  run did. Without it, an auto-review session keeps its saved `on-request` policy and
-  auto-reviewer, which could approve an escalation out of the read-only sandbox. The
-  explicit `never` is then saved with the thread, so a later edit resume under auto-review
-  passes `--approve-for-me` again (`codex exec --approve-for-me resume ...`).
+  a review. It goes before any subcommand: `codex exec --approve-for-me resume ...` parses
+  and `codex exec resume --approve-for-me` is refused; whether it then applies to the
+  resumed thread is not tested.
+- **Read-only follow-ups always pass the never flag**, whatever the original run did.
+  Without it, an auto-review session keeps its saved `on-request` policy and
+  auto-reviewer, which could approve an escalation out of the read-only sandbox. On a
+  session that ran under auto-review, the read-only follow-up is a **fork**, not a resume:
+  the explicit `never` is saved with the thread it is passed to, so a read-only resume
+  would leave the session at `never` for its next edit resume. A fork is a new thread and
+  leaves the original's saved policy alone (not tested).
 - **Edit resumes and forks keep the original run's choice.** If the original run left the
   never flag out (auto-review), leave it out again: the session keeps its saved policy
   and reviewer, and an explicit `never` would replace them.
-- **Every run without the never flag keeps its stderr** (`2>/tmp/codex-err.log`, not
-  `2>/dev/null`) and reads it, as in the auto-review example above. A line with
-  `ask a human for approval` (the 0.174.0 warning) means auto-review did not take effect
-  and Codex's requests were rejected: report it with the `approval:` banner line, and
-  never present the run's edits as complete.
+- **Every run without the never flag keeps its stderr in a log of its own** (`mktemp`,
+  never `2>/dev/null` or a shared path) and checks it, as in the auto-review example above.
+  The run went through auto-review only when the log has an `approval: on-request` banner
+  line and no `ask a human for approval` warning. `approval: never` (a saved `never`), no
+  banner, or the warning means Codex's requests were never made or were rejected: report
+  the log's `approval` lines, and never present the run's edits as complete.
 
-Auto-review check for an edit run. Codex reads the user config, `<profile>.config.toml`
-files in `$CODEX_HOME`, and `.codex/config.toml` in every directory from the run's
-working directory (`-C`, else the current one) up to the project root (the folder with
-`.git`), the last only for a project Codex trusts. The check reads the same files, in bash
-or zsh:
+Auto-review check for an edit run. It asks Codex's own config loader, which applies the
+user config, project `.codex/` folders (only in trusted projects) and managed layers
+exactly as a run would. `codex debug prompt-input` renders the model's prompt locally: it
+calls no model and saves no session. Run it in the run's directory (`-C`, else the current
+one); if the run passes its own `approvals_reviewer` override, add that here too:
 
 ```bash
-run_dir=/path/to/repo   # the -C target, else the current directory
-home=${CODEX_HOME:-$HOME/.codex}
-pat='^[^#]*approvals_reviewer[^#]*(auto_review|guardian_subagent)'
-if dir=$(cd "$run_dir" 2>/dev/null && pwd -P) && [ -n "$dir" ]; then
-  root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo "$dir")
-  d=$dir
-  while :; do
-    grep -HnE "$pat" "$d/.codex/config.toml" 2>/dev/null
-    grep -HnF -A2 "[projects.\"$d\"]" "$home/config.toml" 2>/dev/null
-    { [ "$d" = "$root" ] || [ "$d" = / ]; } && break
-    d=$(dirname "$d")
-  done
-  common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  main=${common%/.git}   # a linked worktree's main checkout
-  if [ -n "$common" ] && [ "$main" != "$root" ]; then
-    grep -HnF -A2 "[projects.\"$main\"]" "$home/config.toml" 2>/dev/null
-  fi
-  find -H "$home" -maxdepth 1 -name '*config.toml' -exec grep -HnE "$pat" {} + 2>/dev/null
-else
-  echo "CHECK FAILED: cannot enter $run_dir" >&2
-fi
+out=$(cd /path/to/repo && codex debug prompt-input -c 'approval_policy="on-request"' x 2>/dev/null)
+case $out in
+  *'`approvals_reviewer` is `auto_review`'*) echo "auto-review: on" ;;
+  *'approved by the user'*) echo "auto-review: off" ;;
+  *) echo "CHECK FAILED" ;;
+esac
 ```
 
-`CHECK FAILED` means nothing was read: fix the directory or ask, and never take it for
-"no auto-review". Otherwise no `approvals_reviewer` line means none of these files turns
-auto-review on. A match in a project's `.codex/config.toml` counts only when Codex trusts
-that project: the check also prints the `[projects."<dir>"]` entries of the user config
-for the folders it walks and, in a linked worktree, for the main checkout, and one of them
-must read `trust_level = "trusted"`. Without one, Codex ignores the folder's
-config, so the match does not mean auto-review; when unsure, ask. A match inside a profile
-the run does not select is a false alarm; when unsure, ask. Managed configs (system, MDM,
-enterprise) can set the reviewer or a project's trust too and are not read here, so ask
-when the user mentions auto-review.
+`CHECK FAILED` (a missing directory, a Codex error, or prompt text a new version changed)
+means nothing was learned: fix it or ask, and never take it for `auto-review: off`.
+`prompt-input` takes no `-p`: for a run with `-p <name>`, also look for
+`approvals_reviewer` in `$CODEX_HOME/<name>.config.toml`, which is layered on top. Tested
+on 0.174.0 (2026-12-10); see `references/cli-reference.md` for what was covered.
 
 ## Continuing a session
 
@@ -175,15 +165,18 @@ codex exec fork --skip-git-repo-check \
 Set `session_id` to the ID from a saved run's banner. `resume --last` selects the
 latest saved session in the current directory. Add `--all` to search across directories.
 For resumes and forks, pass the original sandbox via `sandbox_mode`. Read-only ones always
-pass the never flag; edit ones keep the original run's approval choice and drop the flag
-when that run left it out (see **Approval policy**).
+pass the never flag, and on a session that ran under auto-review the read-only follow-up
+is a fork, not a resume; edit ones keep the original run's approval choice and drop the
+flag when that run left it out (see **Approval policy**).
 
 After a run finishes, tell the user they can resume it at any time. Codex saves an
 explicitly passed approval policy with the session, so a run started with
-`approval_policy="never"` may stay `never` when they resume it. To get approval prompts
-back, they pass `-c 'approval_policy="on-request"'` (or their usual policy) when resuming:
-Codex 0.174.0's own warning names `codex exec resume --config 'approval_policy="..."'` for
-this. Whether `codex resume` (the TUI) applies the same override is not tested.
+`approval_policy="never"` stays `never` on a later `codex exec resume` unless another
+choice is passed. Approval prompts can come back only in the interactive TUI:
+`codex resume -c 'approval_policy="on-request"'` (not tested). Under `codex exec`,
+`on-request` with the default human reviewer brings rejections, not prompts; it helps
+only together with an auto-reviewer (`-c 'approvals_reviewer="auto_review"'`, which
+Codex 0.174.0's own warning names for `codex exec resume`).
 
 ## Reviewing a repository
 
