@@ -43,6 +43,12 @@ auto-reviewer. A config that sets `approval_policy = "never"` makes the check pr
 `auto-review: off (policy never)`, and the run passes the flag.
 The default was tested on Codex CLI **0.174.0** (2026-12-08).
 
+Reviews and read-only analysis come back in **Vietnamese** by default (since 2026-12-10):
+the skill ends each such prompt with a language line, and a language the user asks for
+takes its place. The review presets (`--uncommitted`, `--base`, `--commit`) take no
+prompt, so reviews pass a custom prompt that reuses the preset's text and ends with the
+line. Edit runs do not get it: files keep the repository's language.
+
 ```bash
 codex --version
 codex doctor

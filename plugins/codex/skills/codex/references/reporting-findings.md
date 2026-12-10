@@ -9,7 +9,9 @@ before any change is made.**
    disagree with, consider out of scope, already knew, or plan to defer. Do not drop,
    merge, soften, or re-rank them. The only permitted edits are cosmetic: shortening
    absolute paths to repo-relative `file:line`, and fixing whitespace or wrapping. Say
-   explicitly when such an edit was made.
+   explicitly when such an edit was made. Translating is not a cosmetic edit: the findings
+   are shown in the language Codex wrote them in (Vietnamese unless the prompt asked for
+   another; see SKILL.md, "Review language").
    - Always write the raw output to a file with `-o <file>` so the unedited text survives,
      and tell the user where it is.
    - If the report is long, publish it as an Artifact and hand over the link. Long is not

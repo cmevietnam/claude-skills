@@ -12,7 +12,9 @@ opinions, not about which vendor produced them.
    disagree with, consider out of scope, already knew, or plan to defer. Do not drop,
    merge, soften, or re-rank them. The only permitted edits are cosmetic: shortening
    absolute paths to repo-relative `file:line`, and fixing whitespace or wrapping. Say
-   explicitly when such an edit was made.
+   explicitly when such an edit was made. Translating is not a cosmetic edit: the review
+   is shown in the language it came back in (Vietnamese unless the prompt asked for
+   another; see SKILL.md, "Review language").
    - Keep the raw `--output-format json` file and tell the user where it is.
    - If the report is long, publish it as an Artifact and hand over the link. Long is not
      a licence to summarise.

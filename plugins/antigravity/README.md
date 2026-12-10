@@ -78,7 +78,10 @@ Neon answer near 70000 tokens, well before its budget. The default `--timeout` i
 By the owner's rule of 2026-11-15, `agy-review` appends a short "Output rules" block to
 every prompt it sends: never output an entire large file, and show a fix as a diff or as
 the one function or block that changes. An answer that reproduces whole files is what runs
-into the output token limit. The rule's other half, to split large edits into small tool
+into the output token limit. Since 2026-12-10 the block also asks for the review in
+Vietnamese, unless the prompt's own instructions name another language
+(`Write the review in English.`); code, paths and exact replies such as `NO FINDINGS`
+stay as they are. The rule's other half, to split large edits into small tool
 calls, is for runs that may edit files; a review has every tool denied, so it is not sent
 there (`skills/antigravity/SKILL.md`, "Output & Editing Rules").
 
