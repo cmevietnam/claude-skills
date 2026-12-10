@@ -20,17 +20,19 @@ The default model and effort were tested on Codex CLI **0.174.0** (2026-12-08).
 2. **Separate Codex's words from mine.** Findings first, attributed to Codex. My
    agreement, disagreement, or scoping opinion goes in a clearly marked section after.
 3. **Stop and wait for explicit review before implementing anything** — no edits, no
-   tests, no implementation subagents, no edit run of Codex (`--sandbox workspace-write`
-   or `--approve-for-me`). This holds even under a prior "review it and then fix it": the
-   user authorised fixing the problems they knew about, not the ones Codex just found.
+   tests, no implementation subagents, no edit run of Codex in any form (a new run,
+   resume or fork with `workspace-write`, or `--approve-for-me`). This holds even under a
+   prior "review it and then fix it": the user authorised fixing the problems they knew
+   about, not the ones Codex just found.
 4. **Report the verdict faithfully.** If Codex says a proposal is wrong, lead with that
    in its terms. Never claim "no concerns" without quoting Codex saying so.
 5. **A crashed or empty run is a reportable outcome**, not a gap to fill with my own
    analysis.
 
 Always pass `-o "$out"` with a fresh `out=$(mktemp)` for each run, so the unedited text
-survives and no other run can overwrite it, and tell the user the path. If the report is
-long, publish it as an Artifact — length is not a licence to summarise.
+survives and no other run can overwrite it, and tell the user the path (the examples
+print it). If the report is long, publish it as an Artifact — length is not a licence to
+summarise.
 
 Full protocol and the incident behind it: `references/reporting-findings.md`.
 
@@ -41,9 +43,10 @@ Full protocol and the incident behind it: `references/reporting-findings.md`.
   **Approval policy** below says. These flags override `~/.codex/config.toml`. When the
   user specifies a model or effort, use that value for the corresponding flag. For
   reviews, also set `review_model` to the selected model.
-- **Check the banner**: stderr opens with `model:`, `approval:`, `sandbox:` and
-  `reasoning effort:` lines. When a run fails or an answer looks off, rerun with `2>&1`
-  and report those four lines as they were.
+- **Check the banner**: it sits between the first two `--------` lines of the run's
+  stderr log, with `model:`, `approval:`, `sandbox:`, `reasoning effort:` and
+  `session id:` lines. When a run fails or an answer looks off, report those lines as
+  they were, with the exit code and the log's last lines.
 - **Sandbox**: `read-only` by default; `workspace-write` to let it edit;
   `danger-full-access` only when network or broad access is genuinely required, and only
   after asking.
@@ -52,44 +55,57 @@ Full protocol and the incident behind it: `references/reporting-findings.md`.
 - Always `--skip-git-repo-check`. Use `-C <DIR>` for another directory.
 - **Append `</dev/null`** when the prompt is an argument, or exec reads stdin as an extra
   `<stdin>` block.
-- Final message → stdout; banner, reasoning, and errors → stderr. Default to
-  `2>/dev/null`; on a non-zero exit, rerun with `2>&1` to see the error. A run without
-  the never flag keeps its stderr instead (see **Approval policy**).
+- Final message → stdout and the `-o` file; banner, reasoning, and errors → stderr. Send
+  stderr to a log of its own (`err=$(mktemp)`), never into the conversation or to
+  `/dev/null`. In the same Bash call, print the exit code, both paths and the banner's
+  `session id:` line, as the examples do: shell variables do not survive into the next
+  call. On a non-zero exit, read the log; no rerun is needed.
 
 ```bash
 # Read-only review or analysis (safe default)
-out=$(mktemp)
+out=$(mktemp); err=$(mktemp)
 codex exec --skip-git-repo-check --sandbox read-only \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
-  -o "$out" "your prompt" </dev/null 2>/dev/null
+  -o "$out" "your prompt" </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
 
 # Apply local edits (when the auto-review check below prints "auto-review: off")
-out=$(mktemp)
+out=$(mktemp); err=$(mktemp)
 codex exec --skip-git-repo-check --sandbox workspace-write \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
-  -o "$out" "your prompt" </dev/null 2>/dev/null
+  -o "$out" "your prompt" </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
 
 # Another directory + a cheaper model, when the user asks for one
-out=$(mktemp)
+out=$(mktemp); err=$(mktemp)
 codex exec --skip-git-repo-check --sandbox read-only -C /path/to/repo -m gpt-6-luna \
   -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
-  -o "$out" "your prompt" </dev/null 2>/dev/null
+  -o "$out" "your prompt" </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
 
-# Authorized edits under auto-review (see Approval policy): no --sandbox, no never flag,
-# stderr kept in a log of its own, then checked
+# Edits under the user's own auto-review (the check below prints "auto-review: on"):
+# workspace-write without the never flag, then the post-run check
+out=$(mktemp); err=$(mktemp)
+codex exec --skip-git-repo-check --sandbox workspace-write \
+  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' \
+  -o "$out" "your prompt" </dev/null 2>"$err"
+rc=$?
+echo "rc=$rc output=$out log=$err"; grep -m1 '^session id: ' "$err"
+approval=$(awk '/^--------$/ { n++; next } n == 1 && /^approval: / { print substr($0, 11); exit }' "$err")
+warned=$(awk '/^--------$/ { n++ } n < 2 && /^WARNING: This thread is configured to ask a human for approval/ { print "yes"; exit }' "$err")
+if [ "$rc" = 0 ] && [ -n "$approval" ] && [ "$approval" != never ] && [ -z "$warned" ]; then
+  echo "auto-review in effect (approval: $approval)"
+else
+  echo "AUTO-REVIEW NOT IN EFFECT (approval: ${approval:-none}, warning: ${warned:-no})"
+  tail -n 20 "$err"
+fi
+
+# Only when the user asks for --approve-for-me: no --sandbox, no never flag, then the
+# same post-run check as above, from rc=$? on
 out=$(mktemp); err=$(mktemp)
 codex exec --skip-git-repo-check --approve-for-me \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' \
   -o "$out" "your prompt" </dev/null 2>"$err"
-rc=$?
-approval=$(awk '/^--------$/ { n++; next } n == 1 && /^approval: / { print substr($0, 11); exit }' "$err")
-if [ "$rc" = 0 ] && [ -n "$approval" ] && [ "$approval" != never ] &&
-  ! grep -q '^WARNING: This thread is configured to ask a human for approval' "$err"; then
-  echo "auto-review in effect (approval: $approval)"
-else
-  echo "AUTO-REVIEW NOT IN EFFECT (rc=$rc, approval: ${approval:-none}, log: $err)"
-  tail -n 20 "$err"
-fi
 ```
 
 ## Approval policy
@@ -112,25 +128,28 @@ banner reads `approval: never` and the warning is gone.
   `sandbox_mode="workspace-write"`; `codex exec` refuses it together with `--sandbox`
   (tested on 0.174.0). Use it only when the user asks for it on an authorized edit run,
   in place of `--sandbox workspace-write` and the never flag; never on a read-only run or
-  a review. It goes before any subcommand: `codex exec --approve-for-me resume ...` parses
-  and `codex exec resume --approve-for-me` is refused; whether it then applies to the
-  resumed thread is not tested.
+  a review. It goes before any subcommand: `codex exec --approve-for-me resume ...` applies
+  it to the resumed thread (tested on 0.174.0: a thread saved at `never` resumed at
+  `approval: on-request`, with no warning), and `codex exec resume --approve-for-me` is
+  refused.
 - **Read-only follow-ups always pass the never flag**, whatever the original run did.
   Without it, an auto-review session keeps its saved `on-request` policy and
   auto-reviewer, which could approve an escalation out of the read-only sandbox. On a
   session that ran under auto-review, the read-only follow-up is a **fork**, not a resume:
   the explicit `never` is saved with the thread it is passed to, so a read-only resume
   would leave the session at `never` for its next edit resume. A fork is a new thread and
-  leaves the original's saved policy alone (not tested).
+  leaves the original's saved policy alone. Both tested on 0.174.0: after a resume with
+  `never`, the next plain resume read `approval: never`; after a fork, the original
+  resumed at its own `on-request`.
 - **Edit resumes and forks keep the original run's choice.** If the original run left the
   never flag out (auto-review), leave it out again: the session keeps its saved policy
   and reviewer, and an explicit `never` would replace them.
-- **Every run without the never flag keeps its stderr in a log of its own** (`mktemp`,
-  never `2>/dev/null` or a shared path) and checks it, as in the auto-review example above.
-  The run went through auto-review only when Codex exited 0, the banner (between the first
-  two `--------` lines of stderr) has an `approval:` line other than `never` (`on-request`
-  for `--approve-for-me`; a config may set `untrusted` or `on-failure`), and stderr has no
-  `WARNING: This thread is configured to ask a human for approval` line. Only the banner
+- **Every run without the never flag gets the post-run check** shown in the auto-review
+  example above. The run went through auto-review only when Codex exited 0, the banner
+  (between the first two `--------` lines of stderr) has an `approval:` line other than
+  `never` (`on-request`, or `on-failure` from a config; 0.174.0 refuses `untrusted`), and
+  no `WARNING: This thread is configured to ask a human for approval` line came before
+  the banner ended (Codex prints it ahead of the banner). Only that head of the log
   counts: after it, stderr carries Codex's reasoning and its commands' output, which may
   quote anything. A non-zero exit, `approval: never` (a saved `never`), no banner, or the
   warning means Codex's requests failed, were never made or were rejected: report the exit
@@ -142,22 +161,27 @@ exactly as a run would. `codex debug prompt-input` renders the model's prompt lo
 JSON: it calls no model and saves no session. Run it in the run's directory (`-C`, else
 the current one); if the run passes its own `approvals_reviewer` override, add that here
 too. The check reads only the developer message's `<permissions instructions>` part, so
-an AGENTS.md or any other text in the prompt that quotes either sentence cannot sway it:
+an AGENTS.md or any other text in the prompt that quotes its sentences cannot sway it.
+It also sees the effective approval policy: when a config sets `never`, auto-review
+cannot run, so it prints `auto-review: off (policy never)` and the edit run passes the
+never flag like any other:
 
 ```bash
-prompt=$(cd /path/to/repo && codex debug prompt-input -c 'approval_policy="on-request"' x 2>/dev/null)
+prompt=$(cd /path/to/repo && codex debug prompt-input x 2>/dev/null)
 verdict=$(printf '%s' "$prompt" | jq -r '
   [.[] | select(.role == "developer") | .content[]? | .text? // empty
    | select(startswith("<permissions instructions>"))] as $p
   | if ($p | length) != 1 then "CHECK FAILED"
     else ($p[0] | [contains("`approvals_reviewer` is `auto_review`"),
-                   contains("approved by the user")]) as $m
-    | if $m == [true, false] then "auto-review: on"
-      elif $m == [false, true] then "auto-review: off"
+                   contains("approved by the user"),
+                   contains("Approval policy is currently never.")]) as $m
+    | if $m == [true, false, false] then "auto-review: on"
+      elif $m == [false, true, false] then "auto-review: off"
+      elif $m == [false, false, true] then "auto-review: off (policy never)"
       else "CHECK FAILED" end
     end' 2>/dev/null)
 case $verdict in
-  "auto-review: on" | "auto-review: off") echo "$verdict" ;;
+  "auto-review: on" | "auto-review: off" | "auto-review: off (policy never)") echo "$verdict" ;;
   *) echo "CHECK FAILED" ;;
 esac
 ```
@@ -172,30 +196,28 @@ on 0.174.0 (2026-12-10); see `references/cli-reference.md` for what was covered.
 ## Continuing a session
 
 ```bash
-# Read-only resume: only of a session that did not run under auto-review
-out=$(mktemp)
+# Read-only resume of a session this skill started that did not run under auto-review
+out=$(mktemp); err=$(mktemp)
 codex exec resume --skip-git-repo-check \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
   -c 'approval_policy="never"' -o "$out" "$session_id" \
-  "follow-up prompt" </dev/null 2>/dev/null
-# --last: only when the newest session is known not to have run under auto-review
-out=$(mktemp)
-codex exec resume --skip-git-repo-check --last \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
-  -c 'approval_policy="never"' -o "$out" \
-  "follow-up prompt" </dev/null 2>/dev/null
+  "follow-up prompt" </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
+
 # Read-only fork: the follow-up for a session that ran under auto-review
-out=$(mktemp)
+out=$(mktemp); err=$(mktemp)
 codex exec fork --skip-git-repo-check \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
   -c 'approval_policy="never"' -o "$out" "$session_id" \
-  "branch the session here" </dev/null 2>/dev/null
+  "branch the session here" </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
 ```
 
-Set `session_id` to the ID from a saved run's banner. `resume --last` selects the
-latest saved session in the current directory, whatever ran it: use it only when that
-session is known not to have run under auto-review, and otherwise fork by `session_id`.
-Add `--all` to search across directories.
+Set `session_id` to the `session id:` line that a run of this skill printed (a fork
+prints a new one). Resume or fork only sessions this skill started: an explicit `never`
+is saved with the thread, so resuming a session the user started would turn its
+approval prompts off for good. Never use `resume --last` for that reason: it picks the
+newest session in the directory, whatever ran it.
 For resumes and forks, pass the original sandbox via `sandbox_mode`. Read-only ones always
 pass the never flag, and on a session that ran under auto-review the read-only follow-up
 is a fork, not a resume; edit ones keep the original run's approval choice and drop the
@@ -218,18 +240,20 @@ review scope.
 
 ```bash
 # staged + unstaged + untracked
-out=$(mktemp)
+out=$(mktemp); err=$(mktemp)
 codex exec review --skip-git-repo-check --uncommitted \
   -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
   -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' \
-  -o "$out" </dev/null 2>/dev/null
+  -o "$out" </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
 
 # against a base branch, with custom instructions
-out=$(mktemp)
+out=$(mktemp); err=$(mktemp)
 codex exec review --skip-git-repo-check \
   -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
   -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' -o "$out" \
-  "Review the diff against main and focus on security." </dev/null 2>/dev/null
+  "Review the diff against main and focus on security." </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; grep -m1 '^session id: ' "$err"
 ```
 
 The same reporting rule applies: the review's findings reach the user before any fix does.
