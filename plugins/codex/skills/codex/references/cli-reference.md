@@ -1,6 +1,6 @@
 # Codex CLI reference
 
-The default `gpt-6.2-sol` at `xhigh` was tested on **codex-cli 0.171.0** on 2026-11-22.
+The default `gpt-6.2-sol` at `xhigh` was tested on **codex-cli 0.174.0** on 2026-12-08.
 Use `--help` on the exact subcommand to check its flags after an upgrade.
 
 ## Subcommands worth knowing
@@ -44,12 +44,130 @@ Use `--help` on the exact subcommand to check its flags after an upgrade.
 | `--approve-for-me`                 | Route approval requests through automatic review under `workspace-write` |
 | `--color <always\|never\|auto>`    | Output colour                                                            |
 
-Removed: **`--full-auto` no longer exists.** `--sandbox workspace-write` is the
-apply-edits mode.
+Removed: **`--full-auto` no longer exists.** Edits run with `--sandbox workspace-write`,
+or with `--approve-for-me` under auto-review.
+
+With `--approve-for-me`, leave out `-c 'approval_policy="never"'` (under `never` Codex
+makes no approval request, so the auto-reviewer never runs) and `--sandbox`: exec
+refuses the pair with `the argument '--approve-for-me' cannot be used with '--sandbox
+<SANDBOX_MODE>'` (0.174.0). See "Approval policy" below.
 
 Ask the user before `--sandbox danger-full-access` or
 `--dangerously-bypass-approvals-and-sandbox`. Never use the latter outside an externally
 sandboxed environment, and treat `--dangerously-bypass-hook-trust` the same way.
+
+## Approval policy (changed in 0.174.0)
+
+`codex exec` has no human to ask. Up to 0.173.0 it forced `approval_policy` to `never`
+([0.171.0 exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L642);
+the same line is at L645 in
+[0.172.0](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/lib.rs#L645)
+and [0.173.0](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/exec/src/lib.rs#L645)),
+except when the resolved approvals reviewer was `auto_review`: then `build_exec_config`
+rebuilt the config without that override, so requests went to the auto-reviewer
+([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L854-L886);
+present in all three). 0.174.0 is the first release without the forced `never`: it forces
+`never` only under `--dangerously-bypass-approvals-and-sandbox`
+([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/lib.rs#L651))
+and otherwise takes the config's policy, `on-request` by default. With a human reviewer
+(the default) the banner reads `approval: on-request`, stderr carries `WARNING: This
+thread is configured to ask a human for approval` (printed before the banner, seen on
+2026-12-10), and exec rejects every approval request Codex makes. With `auto_review`
+there is no warning and requests go to the auto-reviewer
+([exec/src/approval_warning.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/approval_warning.rs#L13)).
+A config's `on-failure` behaves the same way and shows in the banner as
+`approval: on-request`: on 2026-12-10 an exec run with `approval_policy = "on-failure"`
+printed the warning with the human reviewer and none with `auto_review`. 0.174.0 refuses
+`untrusted` with `approval_policy = "untrusted" is no longer supported; remove this
+setting`.
+
+The skill always passes `-c 'approval_policy="never"'` on read-only runs and reviews:
+under `never` Codex makes no escalation request, so an auto-reviewer cannot approve one
+and the run stays read-only. On edit runs it passes the flag unless auto-review is in use,
+and then leaves it out, as 0.173.0 and earlier did: under `never` the auto-reviewer would
+never run.
+The reviewer value is `auto_review`, with the alias `guardian_subagent`
+([protocol/src/config_types.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/config_types.rs)).
+
+`--approve-for-me` adds `approvals_reviewer="auto_review"`,
+`approval_policy="on-request"` and `sandbox_mode="workspace-write"`
+([cli/src/main.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/cli/src/main.rs#L3330-L3340)).
+It is an option of `codex exec` itself: `codex exec resume --approve-for-me` is refused
+(0.174.0), and `codex exec --approve-for-me resume ...` applies it to the resumed thread:
+on 2026-12-10 a thread saved at `never` resumed that way at `approval: on-request` with no
+warning, and a later plain resume kept `on-request`. On 2026-12-08,
+`codex exec --approve-for-me` without `--sandbox` ran with `approval: on-request`,
+`sandbox: workspace-write [workdir, /tmp, $TMPDIR]` and no warning.
+
+A config can set `approvals_reviewer` from the user file, a `-p` profile, a project's
+`.codex/` folder, or a managed layer (system, MDM, enterprise)
+([config_layer_source.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_layer_source.rs#L10-L29)).
+Project folders are read from the working directory up to the project root, whose
+default marker is `.git`, and only when the folder is trusted
+([config/src/loader/mod.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L1903-L1940)):
+an untrusted folder's config is "loaded but disabled". Trust is a `[projects."<path>"]`
+entry with `trust_level = "trusted"`, looked up for the folder, the project root, and in
+a linked worktree the main checkout's root
+([loader/mod.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/loader/mod.rs#L1137-L1175)).
+The keys can take any TOML form (a `[projects."<path>"]` header, a literal-string key, an
+inline table under `[projects]`), so the skill does not parse them itself.
+
+SKILL.md's auto-review check asks Codex instead: `codex debug prompt-input` renders the
+model's prompt as a JSON array of items with the same config loader as a run, locally,
+without a model call or a saved session. The developer message part that opens with
+`<permissions instructions>` holds exactly one of three sentences, set by the effective
+policy and reviewer: `` `approvals_reviewer` is `auto_review`: Sandbox escalations with
+require_escalated will be reviewed ... `` (auto-review, under `on-request` or
+`on-failure`), `Commands are run outside the sandbox if they are approved by the user ...`
+(the human reviewer, under the same two), or `Approval policy is currently never.` (under
+`never`, whatever the reviewer). The rest of the prompt can quote any of them (AGENTS.md
+files arrive as a `user` message), so the check reads only that part and requires exactly
+one of it and exactly one sentence in it. Tested on 0.174.0 (2026-12-10) with separate
+`CODEX_HOME` fixtures: auto-review on for the user config, a symlinked `CODEX_HOME`, the
+`guardian_subagent` alias, a config with `approval_policy = "on-failure"`, and a project
+`.codex/config.toml` trusted through a header, a literal-string key or an inline table;
+off for no reviewer, the same project folder
+untrusted, a trusted linked worktree without a reviewer, and an AGENTS.md that quotes the
+auto-review sentence; off (policy never) for a config that sets both
+`approvals_reviewer = "auto_review"` and `approval_policy = "never"`, whose runs show
+`approval: never` in the banner. Managed layers, granular policies and `-p` profiles
+(`prompt-input` has no `-p`) were not tested. If an upgrade changes a sentence or the tag,
+the check prints `CHECK FAILED`.
+
+Codex saves an explicitly passed approval policy with the thread ("Only explicit approval
+choices should override the source thread",
+[exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/lib.rs#L1642-L1700)).
+0.171.0 sent the forced `never` the same way: fork and resume both inherit the source
+thread's approvals unless a choice is passed. A skill session resumed later with
+`codex exec resume` therefore keeps `never`. The 0.174.0 warning names
+`codex exec resume --config 'approvals_reviewer="auto_review"'` and
+`--config 'approval_policy="never"'` as the ways to change a thread's saved choice, and
+the TUI as the place to review requests yourself
+([exec/src/approval_warning.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/approval_warning.rs)).
+Under exec, `on-request` with the human reviewer only brings rejections; whether
+`codex resume` (the TUI) applies a `-c 'approval_policy="on-request"'` override is not
+tested. For the same reason, resuming or forking an auto-review session for more edits
+with an explicit `never` would replace its saved policy: leave the flag out there. A
+read-only follow-up passes `never` anyway, since the saved `on-request` policy would let
+the auto-reviewer approve an escalation out of the read-only sandbox, and on an
+auto-review session it is a fork: the fork's thread saves the `never`, and the original
+keeps auto-review for its next edit resume.
+
+Tested on 0.174.0 (2026-12-08) with `codex exec` and
+`codex exec resume`: each banner read `approval: never` and the warning was gone. On
+2026-12-10, with a provider pointed at a closed local port (so the banner printed and no
+model was called), `codex exec review` and `codex exec fork` with the never flag each read
+`approval: never` with no warning, and the fork printed a new session id. On the same
+`--approve-for-me` thread: a plain resume read `approval: on-request` with no warning (the
+reviewer was kept too); a resume with the never flag read `never`, and so did the next
+plain resume (the `never` was saved); after the fork, the original still resumed at
+`on-request`. A session started under a config's `approvals_reviewer = "auto_review"`,
+with no flag passed, resumed at `on-request` with no warning after the reviewer was
+removed from the config: the reviewer is kept with the thread even when it came from a
+config. Standalone `codex review` runs
+through the same `codex_exec::run_main`
+([cli/src/main.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/cli/src/main.rs#L1246-L1267)),
+and `exec resume`, `exec fork` and `exec review` all accept `-c`.
 
 ## `codex review` flags
 
@@ -58,20 +176,28 @@ or a positional custom prompt). Include the scope in the custom prompt if you al
 need to give specific instructions. Use `-` to read the prompt from stdin.
 
 `codex exec review` accepts `-m` and `-o`. Pin the skill defaults with `-m gpt-6.2-sol`,
-`-c 'review_model="gpt-6.2-sol"'`, and `-c 'model_reasoning_effort="xhigh"'`. Set the
-sandbox with `-c 'sandbox_mode="read-only"'`. The review thread reads `review_model`
-before falling back to the parent model. [Codex CLI source](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/src/session/review.rs)
+`-c 'review_model="gpt-6.2-sol"'`, `-c 'model_reasoning_effort="xhigh"'` and
+`-c 'approval_policy="never"'`. Set the sandbox with `-c 'sandbox_mode="read-only"'`.
+The review thread reads `review_model` before falling back to the parent model. [Codex CLI source](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/session/review.rs)
 
-For standalone `codex review`, use `-c 'model="gpt-6.2-sol"'` in place of `-m`.
+For standalone `codex review`, use `-c 'model="gpt-6.2-sol"'` in place of `-m`, and pass
+the same `-c` overrides.
 Use `codex exec review` when you need `-o` to capture the final message.
 
 ## `codex exec resume` and `fork`
 
 Both subcommands take `-m`, `-c`, `-o`, and `--skip-git-repo-check`. Pass
-`-c 'sandbox_mode="..."'` to set the sandbox. `resume` accepts `--last` and `--all`.
-`fork` requires the saved session ID.
+`-c 'sandbox_mode="..."'` to set the sandbox. `resume` accepts `--last` and `--all`, but
+the skill resumes and forks only by the session ID its own run printed: `--last` picks the
+newest session in the directory, which may be the user's own, and an explicit `never`
+would be saved into it. `fork` requires the saved session ID.
 
-Pass the model, reasoning effort, and sandbox explicitly on every resume. Earlier
+Pass the model, reasoning effort and sandbox explicitly on every resume. Pass
+`approval_policy="never"` on every read-only resume or fork, and on an edit resume or fork
+when the original run passed it (leave it out for an auto-review edit session). A
+read-only follow-up on an auto-review session is a fork, so the original thread keeps its
+saved policy. The 0.174.0 warning names `codex exec resume --config ...` as the place to
+change a thread's saved approval policy or reviewer. Earlier
 CLI versions applied current config defaults to resumed sessions when flags were
 omitted. Check the banner for the settings used.
 
@@ -81,12 +207,28 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
 ## Streams and stdin
 
 - Final agent message → **stdout**. Banner, reasoning, and errors → **stderr**.
-- Default to `2>/dev/null`; on a non-zero exit, rerun once with `2>&1` to capture the
-  error. Suppressing stderr hides failures, so never leave it suppressed while debugging.
+- The banner sits between the first two `--------` lines of stderr, one `key: value` per
+  line (`workdir:`, `model:`, `provider:`, `approval:`, `sandbox:`, `reasoning effort:`,
+  `session id:`). Everything after it is the run's event stream, including the output of
+  the commands Codex runs, so read settings from the banner block only. Seen on 0.174.0
+  (2026-12-10) with a provider pointed at a closed local port: the banner printed, the
+  run then retried `Reconnecting... waiting for network` until it was killed, and the
+  `-o` file was left empty.
+- The `WARNING: This thread is configured to ask a human for approval` lines come before
+  the banner, after `Reading additional input from stdin...`.
+- Send stderr to a log of its own, never to `/dev/null` or into the conversation, and
+  print the exit code, the `-o` and log paths and the banner's `session id:` line in the
+  same Bash call. On a non-zero exit, read the log's last lines instead of rerunning.
+- Keep both files out of the sandbox's reach: `mktemp` in `~/.cache/codex-skill`, not in
+  `$TMPDIR`. On 2026-12-10, `codex sandbox -c 'sandbox_mode="workspace-write"'` let a
+  command write `$TMPDIR`, `/tmp` and the working directory, and refused
+  `~/.cache/codex-skill` with `Operation not permitted`; under `read-only` it refused
+  `$TMPDIR` as well. A log in `$TMPDIR` could be rewritten by a command an edit run
+  executes, and the post-run check would then read forged evidence.
 - If stdin is piped _and_ a prompt argument is given, stdin is appended as an extra
-  `<stdin>` block — hence `</dev/null` on every argument-form invocation. 0.153.4 still
-  prints `Reading additional input from stdin...` to stderr even with `</dev/null`; that
-  line is noise, not a sign the redirect failed.
+  `<stdin>` block — hence `</dev/null` on every argument-form invocation. 0.174.0 still
+  prints `Reading additional input from stdin...` to stderr even with `</dev/null` (first
+  seen on 0.153.4); that line is noise, not a sign the redirect failed.
 
 ## Auth and failure modes
 
@@ -102,8 +244,8 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
 - **A model the release notes announced is missing from the list** → the cache is stale.
   It refreshes on a real `codex exec` run, not from `codex doctor`, so run something
   trivial first and re-read the file.
-- Any non-zero exit: stop, report it, rerun once with `2>&1`, then ask for direction
-  rather than retrying blind.
+- Any non-zero exit: stop, report it with the last lines of the run's stderr log, then ask
+  for direction rather than retrying blind.
 - Warnings or partial results get summarised to the user with an `AskUserQuestion` about
   how to adjust — they are not silently dropped.
 
@@ -124,5 +266,6 @@ for m in d['models']:
 ```
 
 The CLI flags override the corresponding defaults in `~/.codex/config.toml`.
-The skill passes `-m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"'` each time,
-with `review_model` set explicitly for reviews.
+The skill passes `-m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"'` each time, with
+`review_model` set explicitly for reviews, and `-c 'approval_policy="never"'` as
+"Approval policy" above says.

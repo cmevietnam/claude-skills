@@ -33,7 +33,15 @@ Codex CLI on `PATH` (`brew install --cask codex`), authenticated via `codex logi
 The skill defaults to **`gpt-6.2-sol` at effort `xhigh`**. It passes both settings
 explicitly for new runs, resumes, forks, and reviews. Reviews also set `review_model`
 to the selected model. An explicit user choice overrides the corresponding default.
-The default was tested on Codex CLI **0.171.0** (2026-11-22).
+Runs also pass `-c 'approval_policy="never"'`: from 0.174.0, `codex exec` no longer
+forces it (0.173.0 and earlier did), and with the default human reviewer it rejects
+every approval request with a warning. Read-only runs, read-only resumes and forks, and
+reviews always pass it, so they stay read-only. Edit runs follow the skill's auto-review
+check, which asks Codex's own config loader: they leave the flag out when it prints
+`auto-review: on` or the user asks for `--approve-for-me`, so requests still reach the
+auto-reviewer. A config that sets `approval_policy = "never"` makes the check print
+`auto-review: off (policy never)`, and the run passes the flag.
+The default was tested on Codex CLI **0.174.0** (2026-12-08).
 
 ```bash
 codex --version
