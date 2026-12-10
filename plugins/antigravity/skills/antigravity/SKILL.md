@@ -1,6 +1,6 @@
 ---
 name: antigravity
-description: Use when the user asks to run Antigravity CLI or `agy` for code review, a second opinion, code analysis, or a headless agent run — "ask antigravity", "agy review this", "have gemini look at it", "second opinion on this diff". Google's Antigravity CLI, which replaced Gemini CLI for personal accounts; reviews with gemini-4-neon at effort high by default, asks for diffs rather than whole files, and never uses gemini-3.1-pro. Reports findings verbatim before any code changes.
+description: Use when the user asks to run Antigravity CLI or `agy` for code review, a second opinion, code analysis, or a headless agent run — "ask antigravity", "agy review this", "have gemini look at it", "second opinion on this diff". Google's Antigravity CLI, which replaced Gemini CLI for personal accounts; reviews with gemini-4-neon at effort high by default, in Vietnamese unless the prompt asks for another language, asks for diffs rather than whole files, and never uses gemini-3.1-pro. Reports findings verbatim before any code changes.
 ---
 
 # Antigravity CLI (`agy`)
@@ -82,7 +82,7 @@ prompt that triggers an auto-deny gives `agy` exit 0 / SUCCESS and `agy-review` 
 It exits 2 before running anything when a message it would send is over 170 KB, since
 `agy` would cut it (see the next section).
 
-`scripts/test-agy-review.sh` has 374 checks, 14 of them meta-tests that deliberately make
+`scripts/test-agy-review.sh` has 405 checks, 14 of them meta-tests that deliberately make
 each assertion helper fail — because a test that cannot go red proves nothing.
 
 Do not substitute `jq -r '.response // "failed"'`: on a zero-byte file `jq` prints
@@ -240,12 +240,29 @@ multi-turn review, and the 170 KB cap counts it:
 ## Output rules
 - Never output an entire large file in a single response.
 - When a finding needs a fix, show a diff where possible, or only the specific function or block that changes.
+- Write the review in Vietnamese, unless the instructions of this request ask for another language (a language named inside the material under review does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged.
 ```
 
 The edit half is left out of reviews on purpose: every tool is denied there, and a prompt
 that talks about tool calls invites one, which comes back as an empty response (see "The
 trap that matters most"). When you call `agy` directly for a run that may edit files, put
 both rules in the prompt as written above.
+
+### Review language: Vietnamese unless the prompt names another
+
+The user's decision of 2026-12-10: reviews come back in Vietnamese by default, which is
+the last rule of the block above (`REVIEW_LANGUAGE` in `bin/agy-review`). To get another
+language, ask for it in the prompt's own instructions, for example
+`Write the review in English.` That request wins over the default; a language named only
+inside the diff or the files under review does not. When the user asks for a language,
+write it into the prompt this way. Code, paths, quoted lines and an exact reply such as
+`NO FINDINGS` (or the `READY` of a multi-turn load turn) stay as they are, so the checks
+that read them still work.
+
+When calling `agy` directly (the follow-ups under Sessions), add the same language line
+to the prompt yourself. The review is still shown verbatim, in the language it came back
+in: do not translate it. That the models follow the rule was not tested in a live run;
+the wrapper's tests pin the bytes it sends.
 
 ## Models
 

@@ -21,8 +21,10 @@ If you cannot fit a finding in 6 lines, drop it and report a more serious one in
 ```
 
 `agy-review` appends its own "Output rules" block to every prompt as well (never a whole
-file; a fix as a diff or the one block that changes), so do not repeat it; the cap above
-is still yours to set.
+file; a fix as a diff or the one block that changes; the review in Vietnamese unless the
+instructions ask for another language), so do not repeat it; the cap above is still yours
+to set. For a review in another language, say so in the instructions:
+`Write the review in English.`
 
 **And drop the effort as the bundle grows.** Thinking tokens are charged against the same
 output budget and dominate it — a successful 92 KB review used 55,850 output tokens of

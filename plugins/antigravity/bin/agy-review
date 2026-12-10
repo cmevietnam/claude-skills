@@ -91,7 +91,10 @@ through, so `agy`'s own error surfaces rather than being silently dropped.
 Output rules: by the owner's decision on 2026-11-15, a short "Output rules" block (never
 output an entire large file; show a fix as a diff or as the one function or block that
 changes) ends every single-turn prompt and follows the instructions in turn 1 of a
-multi-turn review. The 170 KB cap counts it.
+multi-turn review. The 170 KB cap counts it. Since 2026-12-10 it also asks for the review
+in Vietnamese unless the request's own instructions name another language: to get one,
+say so in the prompt ("Write the review in English."). Code, paths, quoted lines and an
+exact reply such as NO FINDINGS or READY stay as they are.
 
 Repository access (--repo DIR): headless agy denies every tool, and the only way to allow
 one is an allow-rule in the GLOBAL ~/.gemini/antigravity-cli/settings.json. So for the
@@ -188,16 +191,27 @@ DEFAULT_MODEL = "gemini-4-neon"
 DEFAULT_EFFORT = "high"
 CLAUDE_DEFAULT_EFFORT = "high"
 
+# The language the review is written in when the request names none: Vietnamese, by the
+# owner's decision on 2026-12-10. A language the request's own instructions ask for wins;
+# one named inside the material under review does not count.
+REVIEW_LANGUAGE = "Vietnamese"
+
 # Appended by this wrapper to every message that carries the review instructions, by the
 # owner's decision on 2026-11-15: an answer that reproduces whole files is what runs into
 # the output token limit. The owner's rule also says to split large edits into small tool
 # calls; it is left out here because every tool is denied in a review, and a prompt that
-# talks about tool calls invites one, which comes back as an empty response.
+# talks about tool calls invites one, which comes back as an empty response. The language
+# rule was added on 2026-12-10. Keep the block ASCII: the tests count its bytes as
+# characters.
 OUTPUT_RULES = (
     "## Output rules\n"
     "- Never output an entire large file in a single response.\n"
     "- When a finding needs a fix, show a diff where possible, or only the specific "
     "function or block that changes.\n"
+    f"- Write the review in {REVIEW_LANGUAGE}, unless the instructions of this request ask "
+    "for another language (a language named inside the material under review does not "
+    "count). Keep code, identifiers, file paths, commands, quoted lines and any exact "
+    "reply the instructions ask for (such as NO FINDINGS) unchanged.\n"
 )
 
 # Never run, not even when asked for by name: gemini-3.1-pro in every effort variant.

@@ -1,6 +1,6 @@
 ---
 name: codex
-description: Run, resume, or fork Codex CLI sessions non-interactively for code analysis, review, refactoring, or editing. Defaults to GPT-6.2 Sol at xhigh reasoning effort.
+description: Run, resume, or fork Codex CLI sessions non-interactively for code analysis, review, refactoring, or editing. Defaults to GPT-6.2 Sol at xhigh reasoning effort, with reviews written in Vietnamese unless the prompt asks for another language.
 ---
 
 # Codex
@@ -36,6 +36,28 @@ summarise.
 
 Full protocol and the incident behind it: `references/reporting-findings.md`.
 
+## Review language
+
+Reviews and read-only analysis come back in Vietnamese unless the prompt asks for another
+language (the user's decision of 2026-12-10). End the prompt of every read-only run,
+review, and read-only resume or fork with this line, which the examples below call "the
+language line":
+
+```text
+Write the review in Vietnamese, unless the instructions above ask for another language (a language named in the repository's files, AGENTS.md included, does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged.
+```
+
+- When the user asks for another language, put it in the line instead
+  (`Write the review in English.`). Their request wins over the default.
+- Edit runs do not get the line: the files Codex writes keep the repository's language.
+- A review preset (`--uncommitted`, `--base`, `--commit`) takes no prompt, so it cannot
+  carry the line. Codex 0.174.0 refused `--uncommitted` with one on 2026-12-10:
+  `the argument '--uncommitted' cannot be used with '[PROMPT]'`. A preset is only a
+  fixed prompt text, so a custom prompt with that text and the line reviews the same
+  scope (see **Reviewing a repository**).
+- Codex's words are still shown verbatim, in the language they came in: translating is
+  not a cosmetic edit. That Codex follows the line was not tested in a live run.
+
 ## Running a task
 
 - Pass `-m gpt-6.2-sol` and `-c 'model_reasoning_effort="xhigh"'` on every run,
@@ -68,11 +90,11 @@ Full protocol and the incident behind it: `references/reporting-findings.md`.
   Codex ran.
 
 ```bash
-# Read-only review or analysis (safe default)
+# Read-only review or analysis (safe default); the prompt ends with the language line
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec --skip-git-repo-check --sandbox read-only \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
-  -o "$out" "your prompt" </dev/null 2>"$err"
+  -o "$out" "your prompt, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 
 # Apply local edits (when the auto-review check below prints "auto-review: off")
@@ -86,7 +108,7 @@ echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^s
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec --skip-git-repo-check --sandbox read-only -C /path/to/repo -m gpt-6-luna \
   -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
-  -o "$out" "your prompt" </dev/null 2>"$err"
+  -o "$out" "your prompt, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 
 # Edits under the user's own auto-review (the check below prints "auto-review: on"):
@@ -226,7 +248,7 @@ d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(
 codex exec resume --skip-git-repo-check \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
   -c 'approval_policy="never"' -o "$out" "$session_id" \
-  "follow-up prompt" </dev/null 2>"$err"
+  "follow-up prompt, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 
 # Read-only fork: the follow-up for a session that ran under auto-review
@@ -234,7 +256,7 @@ d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(
 codex exec fork --skip-git-repo-check \
   -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
   -c 'approval_policy="never"' -o "$out" "$session_id" \
-  "branch the session here" </dev/null 2>"$err"
+  "branch the session here, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 ```
 
@@ -259,25 +281,37 @@ Codex 0.174.0's own warning names for `codex exec resume`).
 
 ## Reviewing a repository
 
-Use `codex exec review` to pin the model and save the final output. Choose
-`--uncommitted`, `--base <branch>`, `--commit <sha>`, or a custom prompt that names the
-review scope.
+Use `codex exec review` to pin the model and save the final output. Its presets
+(`--uncommitted`, `--base <branch>`, `--commit <sha>`) take no prompt, so they cannot
+carry the language line (see **Review language**): pass a custom prompt that names the
+scope and ends with the line. Codex 0.174.0 builds each preset from a fixed text
+(`codex-rs/prompts/src/review_request.rs`), which the custom prompt can reuse:
+
+```text
+uncommitted: Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings.
+base branch: Review the code changes against the base branch 'main'. Find the merge base with git merge-base HEAD main, then run git diff against it. Provide prioritized, actionable findings.
+commit:      Review the code changes introduced by commit <sha>. Provide prioritized, actionable findings.
+```
 
 ```bash
-# staged + unstaged + untracked
+# staged + unstaged + untracked: the --uncommitted text, then the language line
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
-codex exec review --skip-git-repo-check --uncommitted \
-  -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
-  -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' \
-  -o "$out" </dev/null 2>"$err"
-echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
-
-# against a base branch, with custom instructions
-d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
+lang="Write the review in Vietnamese, unless the instructions above ask for another language (a language named in the repository's files, AGENTS.md included, does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged."
 codex exec review --skip-git-repo-check \
   -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
   -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' -o "$out" \
-  "Review the diff against main and focus on security." </dev/null 2>"$err"
+  "Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings. $lang" \
+  </dev/null 2>"$err"
+echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
+
+# against a base branch, with custom instructions, then the language line
+d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
+lang="Write the review in Vietnamese, unless the instructions above ask for another language (a language named in the repository's files, AGENTS.md included, does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged."
+codex exec review --skip-git-repo-check \
+  -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
+  -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' -o "$out" \
+  "Review the code changes against the base branch 'main'. Find the merge base with git merge-base HEAD main, then run git diff against it. Focus on security. Provide prioritized, actionable findings. $lang" \
+  </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 ```
 

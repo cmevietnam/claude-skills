@@ -175,6 +175,18 @@ Choose a single review target (`--uncommitted`, `--base <BRANCH>`, `--commit <SH
 or a positional custom prompt). Include the scope in the custom prompt if you also
 need to give specific instructions. Use `-` to read the prompt from stdin.
 
+The presets and a prompt exclude each other: on 0.174.0 (2026-12-10),
+`codex exec review --uncommitted "x"` exited 2 with `the argument '--uncommitted' cannot
+be used with '[PROMPT]'` before any model call. A preset is only a fixed prompt text,
+rendered by `review_prompt` in
+[prompts/src/review_request.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/prompts/src/review_request.rs);
+a custom prompt is passed on trimmed, in its place. Both go to the review thread as its
+user message, under the same review rubric
+([core/src/tasks/review.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tasks/review.rs)
+sets `base_instructions` to `REVIEW_PROMPT`). So the skill reviews with a custom prompt
+that reuses the preset's text and ends with the language line (SKILL.md, "Review
+language").
+
 `codex exec review` accepts `-m` and `-o`. Pin the skill defaults with `-m gpt-6.2-sol`,
 `-c 'review_model="gpt-6.2-sol"'`, `-c 'model_reasoning_effort="xhigh"'` and
 `-c 'approval_policy="never"'`. Set the sandbox with `-c 'sandbox_mode="read-only"'`.

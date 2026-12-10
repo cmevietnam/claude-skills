@@ -562,7 +562,7 @@ expect_pass "run path prints review" "$GOOD_STDOUT" \
 # `$(cat)` would strip the trailing newline, so read the file in a way that keeps it.
 # The wrapper appends its output rules (the owner's rule of 2026-11-15) after one blank
 # line. They are pinned here byte for byte, so a change to them turns these cases red.
-OUTPUT_RULES=$'## Output rules\n- Never output an entire large file in a single response.\n- When a finding needs a fix, show a diff where possible, or only the specific function or block that changes.\n'
+OUTPUT_RULES=$'## Output rules\n- Never output an entire large file in a single response.\n- When a finding needs a fix, show a diff where possible, or only the specific function or block that changes.\n- Write the review in Vietnamese, unless the instructions of this request ask for another language (a language named inside the material under review does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged.\n'
 export OUTPUT_RULES
 RULES_BYTES=$(( ${#OUTPUT_RULES} + 1 ))   # ASCII, and the blank line before it
 # sent_prompt FILE -- the message agy-review sends for FILE, then an x (keeps newlines).
