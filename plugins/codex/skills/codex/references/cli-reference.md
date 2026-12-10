@@ -75,8 +75,11 @@ thread is configured to ask a human for approval` (printed before the banner, se
 2026-12-10), and exec rejects every approval request Codex makes. With `auto_review`
 there is no warning and requests go to the auto-reviewer
 ([exec/src/approval_warning.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/approval_warning.rs#L13)).
-`on-failure` behaves the same way; 0.174.0 refuses `untrusted` with
-`approval_policy = "untrusted" is no longer supported; remove this setting`.
+A config's `on-failure` behaves the same way and shows in the banner as
+`approval: on-request`: on 2026-12-10 an exec run with `approval_policy = "on-failure"`
+printed the warning with the human reviewer and none with `auto_review`. 0.174.0 refuses
+`untrusted` with `approval_policy = "untrusted" is no longer supported; remove this
+setting`.
 
 The skill always passes `-c 'approval_policy="never"'` on read-only runs and reviews:
 under `never` Codex makes no escalation request, so an auto-reviewer cannot approve one
@@ -121,8 +124,9 @@ require_escalated will be reviewed ... `` (auto-review, under `on-request` or
 files arrive as a `user` message), so the check reads only that part and requires exactly
 one of it and exactly one sentence in it. Tested on 0.174.0 (2026-12-10) with separate
 `CODEX_HOME` fixtures: auto-review on for the user config, a symlinked `CODEX_HOME`, the
-`guardian_subagent` alias, and a project `.codex/config.toml` trusted through a header, a
-literal-string key or an inline table; off for no reviewer, the same project folder
+`guardian_subagent` alias, a config with `approval_policy = "on-failure"`, and a project
+`.codex/config.toml` trusted through a header, a literal-string key or an inline table;
+off for no reviewer, the same project folder
 untrusted, a trusted linked worktree without a reviewer, and an AGENTS.md that quotes the
 auto-review sentence; off (policy never) for a config that sets both
 `approvals_reviewer = "auto_review"` and `approval_policy = "never"`, whose runs show
@@ -154,9 +158,13 @@ Tested on 0.174.0 (2026-12-08) with `codex exec` and
 2026-12-10, with a provider pointed at a closed local port (so the banner printed and no
 model was called), `codex exec review` and `codex exec fork` with the never flag each read
 `approval: never` with no warning, and the fork printed a new session id. On the same
-`--approve-for-me` thread: a plain resume read `approval: on-request`; a resume with the
-never flag read `never`, and so did the next plain resume (the `never` was saved); after
-the fork, the original still resumed at `on-request`. Standalone `codex review` runs
+`--approve-for-me` thread: a plain resume read `approval: on-request` with no warning (the
+reviewer was kept too); a resume with the never flag read `never`, and so did the next
+plain resume (the `never` was saved); after the fork, the original still resumed at
+`on-request`. A session started under a config's `approvals_reviewer = "auto_review"`,
+with no flag passed, resumed at `on-request` with no warning after the reviewer was
+removed from the config: the reviewer is kept with the thread even when it came from a
+config. Standalone `codex review` runs
 through the same `codex_exec::run_main`
 ([cli/src/main.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/cli/src/main.rs#L1246-L1267)),
 and `exec resume`, `exec fork` and `exec review` all accept `-c`.
@@ -208,10 +216,15 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
   `-o` file was left empty.
 - The `WARNING: This thread is configured to ask a human for approval` lines come before
   the banner, after `Reading additional input from stdin...`.
-- Send stderr to a log of its own (`err=$(mktemp)`), never to `/dev/null` or into the
-  conversation, and print the exit code, the `-o` and log paths and the banner's
-  `session id:` line in the same Bash call. On a non-zero exit, read the log's last lines
-  instead of rerunning.
+- Send stderr to a log of its own, never to `/dev/null` or into the conversation, and
+  print the exit code, the `-o` and log paths and the banner's `session id:` line in the
+  same Bash call. On a non-zero exit, read the log's last lines instead of rerunning.
+- Keep both files out of the sandbox's reach: `mktemp` in `~/.cache/codex-skill`, not in
+  `$TMPDIR`. On 2026-12-10, `codex sandbox -c 'sandbox_mode="workspace-write"'` let a
+  command write `$TMPDIR`, `/tmp` and the working directory, and refused
+  `~/.cache/codex-skill` with `Operation not permitted`; under `read-only` it refused
+  `$TMPDIR` as well. A log in `$TMPDIR` could be rewritten by a command an edit run
+  executes, and the post-run check would then read forged evidence.
 - If stdin is piped _and_ a prompt argument is given, stdin is appended as an extra
   `<stdin>` block — hence `</dev/null` on every argument-form invocation. 0.174.0 still
   prints `Reading additional input from stdin...` to stderr even with `</dev/null` (first
