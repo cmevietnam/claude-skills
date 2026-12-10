@@ -53,7 +53,7 @@ reach the user intact, and must reach them _before_ the diff does.
 ```
 ## Codex findings (gpt-6.2-sol, effort=xhigh, sandbox=read-only)
 
-Raw output: /tmp/codex-review.md
+Raw output: <the run's own -o file, from mktemp>
 
 <Codex's text, verbatim>
 

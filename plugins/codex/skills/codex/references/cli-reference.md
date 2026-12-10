@@ -58,12 +58,16 @@ sandboxed environment, and treat `--dangerously-bypass-hook-trust` the same way.
 
 ## Approval policy (changed in 0.174.0)
 
-`codex exec` has no human to ask. Up to 0.171.0 it forced `approval_policy` to `never`
-([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L642)),
+`codex exec` has no human to ask. Up to 0.173.0 it forced `approval_policy` to `never`
+([0.171.0 exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L642);
+the same line is at L645 in
+[0.172.0](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/lib.rs#L645)
+and [0.173.0](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/exec/src/lib.rs#L645)),
 except when the resolved approvals reviewer was `auto_review`: then `build_exec_config`
 rebuilt the config without that override, so requests went to the auto-reviewer
-([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L854-L886)).
-From 0.174.0 it forces `never` only under `--dangerously-bypass-approvals-and-sandbox`
+([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/lib.rs#L854-L886);
+present in all three). 0.174.0 is the first release without the forced `never`: it forces
+`never` only under `--dangerously-bypass-approvals-and-sandbox`
 ([exec/src/lib.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/lib.rs#L651))
 and otherwise takes the config's policy, `on-request` by default. With a human reviewer
 (the default) the banner reads `approval: on-request`, stderr carries `WARNING: This
@@ -75,7 +79,8 @@ auto-reviewer
 The skill always passes `-c 'approval_policy="never"'` on read-only runs and reviews:
 under `never` Codex makes no escalation request, so an auto-reviewer cannot approve one
 and the run stays read-only. On edit runs it passes the flag unless auto-review is in use,
-and then leaves it out, as 0.171.0 did: under `never` the auto-reviewer would never run.
+and then leaves it out, as 0.173.0 and earlier did: under `never` the auto-reviewer would
+never run.
 The reviewer value is `auto_review`, with the alias `guardian_subagent`
 ([protocol/src/config_types.rs](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/config_types.rs)).
 
@@ -102,17 +107,22 @@ The keys can take any TOML form (a `[projects."<path>"]` header, a literal-strin
 inline table under `[projects]`), so the skill does not parse them itself.
 
 SKILL.md's auto-review check asks Codex instead: `codex debug prompt-input` renders the
-model's prompt with the same config loader as a run, locally, without a model call or a
-saved session. With `-c 'approval_policy="on-request"'` the prompt holds
+model's prompt as a JSON array of items with the same config loader as a run, locally,
+without a model call or a saved session. With `-c 'approval_policy="on-request"'`, the
+developer message part that opens with `<permissions instructions>` holds
 `` `approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be
 reviewed ... `` under auto-review, and `Commands are run outside the sandbox if they are
-approved by the user ...` under the human reviewer; each run held exactly one of the two.
-Tested on 0.174.0 (2026-12-10) with separate `CODEX_HOME` fixtures: auto-review on for the
-user config, a symlinked `CODEX_HOME`, the `guardian_subagent` alias, and a project
-`.codex/config.toml` trusted through a header, a literal-string key or an inline table;
-off for no reviewer, the same project folder untrusted, and a trusted linked worktree
-without a reviewer. Managed layers and `-p` profiles (`prompt-input` has no `-p`) were not
-tested. If an upgrade changes either sentence, the check prints `CHECK FAILED`.
+approved by the user ...` under the human reviewer: exactly one of the two in every
+fixture. The rest of the prompt can quote either sentence (AGENTS.md files arrive as a
+`user` message), so the check reads only that part and requires exactly one of it and
+exactly one sentence in it. Tested on 0.174.0 (2026-12-10) with separate `CODEX_HOME`
+fixtures: auto-review on for the user config, a symlinked `CODEX_HOME`, the
+`guardian_subagent` alias, a config that also sets `approval_policy = "never"`, and a
+project `.codex/config.toml` trusted through a header, a literal-string key or an inline
+table; off for no reviewer, the same project folder untrusted, a trusted linked worktree
+without a reviewer, and an AGENTS.md that quotes the auto-review sentence. Managed layers
+and `-p` profiles (`prompt-input` has no `-p`) were not tested. If an upgrade changes
+either sentence or the tag, the check prints `CHECK FAILED`.
 
 Codex saves an explicitly passed approval policy with the thread ("Only explicit approval
 choices should override the source thread",
@@ -176,6 +186,13 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
 ## Streams and stdin
 
 - Final agent message → **stdout**. Banner, reasoning, and errors → **stderr**.
+- The banner sits between the first two `--------` lines of stderr, one `key: value` per
+  line (`workdir:`, `model:`, `provider:`, `approval:`, `sandbox:`, `reasoning effort:`,
+  `session id:`). Everything after it is the run's event stream, including the output of
+  the commands Codex runs, so read settings from the banner block only. Seen on 0.174.0
+  (2026-12-10) with a provider pointed at a closed local port: the banner printed, the
+  run then retried `Reconnecting... waiting for network` until it was killed, and the
+  `-o` file was left empty.
 - Default to `2>/dev/null`; on a non-zero exit, rerun once with `2>&1` to capture the
   error. Suppressing stderr hides failures, so never leave it suppressed while debugging.
 - If stdin is piped _and_ a prompt argument is given, stdin is appended as an extra

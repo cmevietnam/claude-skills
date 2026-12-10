@@ -34,9 +34,9 @@ The skill defaults to **`gpt-6.2-sol` at effort `xhigh`**. It passes both settin
 explicitly for new runs, resumes, forks, and reviews. Reviews also set `review_model`
 to the selected model. An explicit user choice overrides the corresponding default.
 Runs also pass `-c 'approval_policy="never"'`: from 0.174.0, `codex exec` no longer
-forces it, and with the default human reviewer it rejects every approval request with a
-warning. Read-only runs, read-only resumes and forks, and reviews always pass it, so they
-stay read-only. Edit runs leave it out when auto-review is in use (`--approve-for-me` or
+forces it (0.173.0 and earlier did), and with the default human reviewer it rejects
+every approval request with a warning. Read-only runs, read-only resumes and forks, and
+reviews always pass it, so they stay read-only. Edit runs leave it out when auto-review is in use (`--approve-for-me` or
 `approvals_reviewer = "auto_review"`), so requests still reach the auto-reviewer.
 The default was tested on Codex CLI **0.174.0** (2026-12-08).
 
