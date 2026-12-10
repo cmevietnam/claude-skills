@@ -1,0 +1,66 @@
+#!/bin/bash
+set -euo pipefail
+
+case "${1:-}" in
+  review)
+    tools=Read,Glob,Grep
+    permission_mode=dontAsk
+    ;;
+  code)
+    tools=Read,Glob,Grep,Edit,Write
+    permission_mode=acceptEdits
+    ;;
+  *)
+    printf 'Usage: %s {review|code} < task.txt\n' "${0##*/}" >&2
+    exit 2
+    ;;
+esac
+
+if [[ $# -ne 1 || -t 0 ]]; then
+  printf 'Pass one mode and supply the task on stdin.\n' >&2
+  exit 2
+fi
+
+# Check the overrides before reading the task, so bad input fails fast with exit 2.
+model=${CLAUDE_AGENT_MODEL:-}
+if [[ $model =~ [[:space:]] ]]; then
+  printf 'CLAUDE_AGENT_MODEL must be a model name or alias without spaces.\n' >&2
+  exit 2
+fi
+effort=${CLAUDE_AGENT_EFFORT:-high}
+case $effort in
+  low | medium | high | xhigh | max) ;;
+  *)
+    printf 'CLAUDE_AGENT_EFFORT must be one of: low, medium, high, xhigh, max.\n' >&2
+    exit 2
+    ;;
+esac
+
+# A closed or /dev/null stdin passes the TTY check above; refuse an empty or
+# whitespace-only task here, before Claude Code reports a less helpful error.
+task=$(cat)
+if ! (LC_ALL=C; [[ $task =~ [^[:space:]] ]]); then
+  printf 'Pass one mode and supply the task on stdin.\n' >&2
+  exit 2
+fi
+
+if ! command -v claude >/dev/null; then
+  printf 'Claude Code CLI (claude) is missing from PATH.\n' >&2
+  exit 127
+fi
+
+# verbose=false keeps stdout one JSON result object: with the user's verbose
+# setting on, --output-format json prints every message, file contents included.
+args=(
+  --print --output-format json --no-session-persistence
+  --safe-mode --restricted --strict-mcp-config --mcp-config '{"mcpServers":{}}'
+  --settings '{"verbose":false}'
+  --tools "$tools" --permission-mode "$permission_mode" --permission-prompts none
+  --effort "$effort"
+)
+
+if [[ -n $model ]]; then
+  args+=(--model "$model")
+fi
+
+exec claude "${args[@]}" <<<"$task"

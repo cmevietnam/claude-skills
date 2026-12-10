@@ -32,7 +32,33 @@ claude --plugin-dir ./plugins/onepassword
 | [`cloudflare`](plugins/cloudflare)                    | Work with Cloudflare (wrangler, the cf CLI, cloudflared, REST API) inside the project's account, zones and name prefixes: writes to another project's Workers, buckets, tunnels or zones are refused, and credentials stay out of the transcript.                                                                                                                                                            |
 | [`imgview`](https://github.com/hieuvo/claude-imgview) | Preview images inside Claude Code: hover the chip under a reply that names an image file in the working directory to pop its picture up, or open one in a pane with `/img <path>`. Pixels on kitty and Ghostty, colored block characters on every other terminal. A mod (hooks module), not a skill. Lives in [its own repository](https://github.com/hieuvo/claude-imgview); this marketplace points at it. |
 
-## Adding a new skill
+## Codex skill
+
+[`claude-agent`](codex-skills/claude-agent/SKILL.md) lets Codex delegate code edits
+and read-only reviews to Claude Code. From anywhere inside this repository, install it at
+user scope and authenticate Claude Code if needed. The link points at the main checkout,
+even when run from a worktree, so it survives the worktree's removal.
+
+```bash
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+src="$(dirname "$common")/codex-skills/claude-agent"
+dest="${CODEX_HOME:-$HOME/.codex}/skills/claude-agent"
+mkdir -p "${dest%/*}"
+if [ ! -d "$src" ]; then
+  echo "$src is missing: run this from a checkout of this repository" >&2
+elif [ -e "$dest" ] && [ ! -L "$dest" ]; then
+  echo "$dest exists and is not a link: move it away, then run this again" >&2
+else
+  if [ -L "$dest" ]; then echo "Replacing $dest -> $(readlink "$dest")"; fi
+  ln -sfn "$src" "$dest"
+fi
+claude auth status
+```
+
+Run `claude auth login` if Claude reports that you are signed out. In a Codex chat,
+try `$claude-agent Ask Claude to review the current changes`.
+
+## Adding a new Claude Code skill
 
 ```
 plugins/<name>/
