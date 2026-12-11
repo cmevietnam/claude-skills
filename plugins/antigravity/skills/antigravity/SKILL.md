@@ -261,8 +261,11 @@ that read them still work.
 
 When calling `agy` directly (the follow-ups under Sessions), add the same language line
 to the prompt yourself. The review is still shown verbatim, in the language it came back
-in: do not translate it. That the models follow the rule was not tested in a live run;
-the wrapper's tests pin the bytes it sends.
+in: do not translate it. The wrapper's tests pin the bytes it sends. Tested live on agy
+1.5.28 with `gemini-4-neon` at high (2026-12-11), on a toy diff with three defects: with
+no language in the prompt the review came back in Vietnamese, with code, `file:line` and
+the suggested diff unchanged; with `Write the review in English.` it came back in
+English. Other models were not tried.
 
 ## Models
 
