@@ -56,7 +56,12 @@ Write the review in Vietnamese, unless the instructions above ask for another la
   fixed prompt text, so a custom prompt with that text and the line reviews the same
   scope (see **Reviewing a repository**).
 - Codex's words are still shown verbatim, in the language they came in: translating is
-  not a cosmetic edit. That Codex follows the line was not tested in a live run.
+  not a cosmetic edit.
+- Tested live on 0.174.0 with `gpt-6.2-sol` at xhigh (2026-12-11), with the uncommitted
+  review example below on a toy repo: with the line the findings came back in
+  Vietnamese, and in English with `Write the review in English.` in its place. The
+  `Full review comments:` heading and the `[P1]` / `[P2]` tags stayed in English in
+  both runs. Other models and plain `codex exec` runs were not tried.
 
 ## Running a task
 
