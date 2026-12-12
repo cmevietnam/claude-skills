@@ -54,7 +54,7 @@ reach the user intact, and must reach them _before_ the diff does.
 ## Shape of a good report
 
 ```
-## Codex findings (gpt-6.2-sol, effort=xhigh, sandbox=read-only)
+## Codex findings (gpt-6.3-astra, effort=xhigh, sandbox=read-only)
 
 Raw output: <the run's own -o file, from mktemp>
 

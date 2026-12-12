@@ -1,6 +1,6 @@
 ---
 name: codex
-description: Run, resume, or fork Codex CLI sessions non-interactively for code analysis, review, refactoring, or editing. Defaults to GPT-6.2 Sol at xhigh reasoning effort, with reviews written in Vietnamese unless the prompt asks for another language.
+description: Run, resume, or fork Codex CLI sessions non-interactively for code analysis, review, refactoring, or editing. Defaults to GPT-6.3 Astra at xhigh reasoning effort, with reviews written in Vietnamese unless the prompt asks for another language.
 ---
 
 # Codex
@@ -9,7 +9,10 @@ Codex is consulted precisely because its verdict may differ from mine. Everythin
 this skill follows from that: the run is the cheap part, and **getting Codex's words to
 the user intact, before any diff, is the whole point**.
 
-The default model and effort were tested on Codex CLI **0.174.0** (2026-12-08).
+The default model and effort were tested on Codex CLI **0.177.3** (2026-12-12).
+Unless a line below says otherwise, what it marks as tested on 0.174.0 was tested again
+on 0.177.3 that day and behaved the same. The exception is the auto-review check, whose
+input changed (see **Approval policy**).
 
 ## Hard rule: present, then stop
 
@@ -51,21 +54,24 @@ Write the review in Vietnamese, unless the instructions above ask for another la
   (`Write the review in English.`). Their request wins over the default.
 - Edit runs do not get the line: the files Codex writes keep the repository's language.
 - A review preset (`--uncommitted`, `--base`, `--commit`) takes no prompt, so it cannot
-  carry the line. Codex 0.174.0 refused `--uncommitted` with one on 2026-12-10:
+  carry the line. Codex refused `--uncommitted` with one (0.174.0 on 2026-12-10,
+  0.177.3 on 2026-12-12):
   `the argument '--uncommitted' cannot be used with '[PROMPT]'`. A preset is only a
   fixed prompt text, so a custom prompt with that text and the line reviews the same
   scope (see **Reviewing a repository**).
 - Codex's words are still shown verbatim, in the language they came in: translating is
   not a cosmetic edit.
-- Tested live on 0.174.0 with `gpt-6.2-sol` at xhigh (2026-12-11), with the uncommitted
-  review example below on a toy repo: with the line the findings came back in
-  Vietnamese, and in English with `Write the review in English.` in its place. The
-  `Full review comments:` heading and the `[P1]` / `[P2]` tags stayed in English in
-  both runs. Other models and plain `codex exec` runs were not tried.
+- Tested live with the uncommitted review example below on a toy repo. On 0.174.0 with
+  `gpt-6.2-sol` at xhigh (2026-12-11), the findings came back in Vietnamese with the
+  line, and in English with `Write the review in English.` in its place. On 0.177.3 with
+  `gpt-6.3-astra` at xhigh (2026-12-12), they came back in Vietnamese with the line; the
+  English variant was not run on it. The `Full review comments:` heading and the
+  `[P1]` / `[P2]` tags stayed in English in every run. Other models and plain
+  `codex exec` runs were not tried.
 
 ## Running a task
 
-- Pass `-m gpt-6.2-sol` and `-c 'model_reasoning_effort="xhigh"'` on every run,
+- Pass `-m gpt-6.3-astra` and `-c 'model_reasoning_effort="xhigh"'` on every run,
   including resumes, forks, and reviews, and `-c 'approval_policy="never"'` as
   **Approval policy** below says. These flags override `~/.codex/config.toml`. When the
   user specifies a model or effort, use that value for the corresponding flag. For
@@ -98,14 +104,14 @@ Write the review in Vietnamese, unless the instructions above ask for another la
 # Read-only review or analysis (safe default); the prompt ends with the language line
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec --skip-git-repo-check --sandbox read-only \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
+  -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
   -o "$out" "your prompt, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 
 # Apply local edits (when the auto-review check below prints "auto-review: off")
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec --skip-git-repo-check --sandbox workspace-write \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
+  -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' -c 'approval_policy="never"' \
   -o "$out" "your prompt" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
 
@@ -120,7 +126,7 @@ echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^s
 # workspace-write without the never flag, then the post-run check
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec --skip-git-repo-check --sandbox workspace-write \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' \
+  -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' \
   -o "$out" "your prompt" </dev/null 2>"$err"
 rc=$?
 echo "rc=$rc output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
@@ -137,7 +143,7 @@ fi
 # same post-run check
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec --skip-git-repo-check --approve-for-me \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' \
+  -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' \
   -o "$out" "your prompt" </dev/null 2>"$err"
 rc=$?
 echo "rc=$rc output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
@@ -209,16 +215,21 @@ Auto-review check for an edit run. It asks Codex's own config loader, which appl
 user config, project `.codex/` folders (only in trusted projects) and managed layers
 exactly as a run would. `codex debug prompt-input` renders the model's prompt locally as
 JSON: it calls no model and saves no session. Run it in the run's directory (`-C`, else
-the current one); if the run passes its own `approvals_reviewer` override, add that here
-too. The check reads only the developer message's `<permissions instructions>` part, so
-an AGENTS.md or any other text in the prompt that quotes its sentences cannot sway it.
-It also sees the effective approval policy: when a config sets `never`, auto-review
-cannot run, so it prints `auto-review: off (policy never)` and the edit run passes the
-never flag like any other:
+the current one), with the run's model in `-c 'model="..."'`: part of the text comes
+from the model catalog, so it differs between models, and without the flag the check
+would render the model in `config.toml` instead. If the run passes its own
+`approvals_reviewer` override, add that here too. The check reads only the developer
+message's `<permissions instructions>` part, so an AGENTS.md or any other text in the
+prompt that quotes its sentences cannot sway it. The auto-review sentence decides: with
+`gpt-6.3-astra` it is appended after the human-approval paragraph, and with
+`gpt-6.2-sol` it replaces it (0.177.3). The check also sees the effective approval
+policy: when a config sets `never`, auto-review cannot run, so it prints
+`auto-review: off (policy never)` and the edit run passes the never flag like any other:
 
 ```bash
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; perr=$(mktemp "$d/check.XXXXXX")
-prompt=$(cd /path/to/repo 2>"$perr" && codex debug prompt-input x 2>>"$perr")
+prompt=$(cd /path/to/repo 2>"$perr" &&
+  codex debug prompt-input -c 'model="gpt-6.3-astra"' x 2>>"$perr")
 verdict=$(printf '%s' "$prompt" | jq -r '
   [.[] | select(.role == "developer") | .content[]? | .text? // empty
    | select(startswith("<permissions instructions>"))] as $p
@@ -226,7 +237,7 @@ verdict=$(printf '%s' "$prompt" | jq -r '
     else ($p[0] | [contains("`approvals_reviewer` is `auto_review`"),
                    contains("approved by the user"),
                    contains("Approval policy is currently never.")]) as $m
-    | if $m == [true, false, false] then "auto-review: on"
+    | if $m == [true, false, false] or $m == [true, true, false] then "auto-review: on"
       elif $m == [false, true, false] then "auto-review: off"
       elif $m == [false, false, true] then "auto-review: off (policy never)"
       else "CHECK FAILED" end
@@ -243,7 +254,8 @@ changed) means nothing was learned: the check prints its log's last lines; fix t
 or ask, and never take it for `auto-review: off`. The check needs `jq` (`/usr/bin/jq` on recent macOS).
 `prompt-input` takes no `-p`: for a run with `-p <name>`, also look for
 `approvals_reviewer` in `$CODEX_HOME/<name>.config.toml`, which is layered on top. Tested
-on 0.174.0 (2026-12-10); see `references/cli-reference.md` for what was covered.
+on 0.174.0 (2026-12-10) and, with the model flag, on 0.177.3 (2026-12-12); see
+`references/cli-reference.md` for what was covered.
 
 ## Continuing a session
 
@@ -251,7 +263,7 @@ on 0.174.0 (2026-12-10); see `references/cli-reference.md` for what was covered.
 # Read-only resume of a session this skill started that did not run under auto-review
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec resume --skip-git-repo-check \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
+  -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
   -c 'approval_policy="never"' -o "$out" "$session_id" \
   "follow-up prompt, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
@@ -259,7 +271,7 @@ echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^s
 # Read-only fork: the follow-up for a session that ran under auto-review
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 codex exec fork --skip-git-repo-check \
-  -m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
+  -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' -c 'sandbox_mode="read-only"' \
   -c 'approval_policy="never"' -o "$out" "$session_id" \
   "branch the session here, then the language line" </dev/null 2>"$err"
 echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^session id: /' "$err"
@@ -303,7 +315,7 @@ commit:      Review the code changes introduced by commit <sha>. Provide priorit
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 lang="Write the review in Vietnamese, unless the instructions above ask for another language (a language named in the repository's files, AGENTS.md included, does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged."
 codex exec review --skip-git-repo-check \
-  -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
+  -m gpt-6.3-astra -c 'review_model="gpt-6.3-astra"' -c 'model_reasoning_effort="xhigh"' \
   -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' -o "$out" \
   "Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings. $lang" \
   </dev/null 2>"$err"
@@ -313,7 +325,7 @@ echo "rc=$? output=$out log=$err"; awk '/^--------$/ { n++; next } n == 1 && /^s
 d=$HOME/.cache/codex-skill; mkdir -p "$d"; out=$(mktemp "$d/out.XXXXXX"); err=$(mktemp "$d/err.XXXXXX")
 lang="Write the review in Vietnamese, unless the instructions above ask for another language (a language named in the repository's files, AGENTS.md included, does not count). Keep code, identifiers, file paths, commands, quoted lines and any exact reply the instructions ask for (such as NO FINDINGS) unchanged."
 codex exec review --skip-git-repo-check \
-  -m gpt-6.2-sol -c 'review_model="gpt-6.2-sol"' -c 'model_reasoning_effort="xhigh"' \
+  -m gpt-6.3-astra -c 'review_model="gpt-6.3-astra"' -c 'model_reasoning_effort="xhigh"' \
   -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' -o "$out" \
   "Review the code changes against the base branch 'main'. Find the merge base with git merge-base HEAD main, then run git diff against it. Focus on security. Provide prioritized, actionable findings. $lang" \
   </dev/null 2>"$err"

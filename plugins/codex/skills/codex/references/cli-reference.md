@@ -1,7 +1,10 @@
 # Codex CLI reference
 
-The default `gpt-6.2-sol` at `xhigh` was tested on **codex-cli 0.174.0** on 2026-12-08.
-Use `--help` on the exact subcommand to check its flags after an upgrade.
+The default `gpt-6.3-astra` at `xhigh` was tested on **codex-cli 0.177.3** on 2026-12-12.
+Unless a passage says otherwise, what it marks as tested on 0.174.0 was tested again on
+0.177.3 that day and behaved the same. The auto-review check's input changed (see
+"Approval policy"). Use `--help` on the exact subcommand to check its flags after an
+upgrade.
 
 ## Subcommands worth knowing
 
@@ -23,7 +26,7 @@ Use `--help` on the exact subcommand to check its flags after an upgrade.
 
 | Flag                               | Purpose                                                                  |
 | ---------------------------------- | ------------------------------------------------------------------------ |
-| `-m, --model <MODEL>`              | Override the configured model. The skill defaults to `gpt-6.2-sol`       |
+| `-m, --model <MODEL>`              | Override the configured model. The skill defaults to `gpt-6.3-astra`     |
 | `-c, --config <key=value>`         | TOML override; dotted paths for nested values                            |
 | `-s, --sandbox <MODE>`             | `read-only`, `workspace-write`, `danger-full-access`                     |
 | `-C, --cd <DIR>`                   | Working root for the agent                                               |
@@ -47,6 +50,13 @@ Use `--help` on the exact subcommand to check its flags after an upgrade.
 Removed: **`--full-auto` no longer exists.** Edits run with `--sandbox workspace-write`,
 or with `--approve-for-me` under auto-review.
 
+0.177.3's help calls `-c` "Deprecated. Override a legacy configuration key." and says to
+prefer a dedicated flag. It has none for the keys the skill sets this way
+(`model_reasoning_effort`, `approval_policy`, `sandbox_mode`, `review_model`), and `-c`
+still works: on 2026-12-12 the banner showed the effort, approval policy and sandbox
+passed with it, and stderr carried no deprecation warning. Check `--help` for a dedicated
+flag after each upgrade.
+
 With `--approve-for-me`, leave out `-c 'approval_policy="never"'` (under `never` Codex
 makes no approval request, so the auto-reviewer never runs) and `--sandbox`: exec
 refuses the pair with `the argument '--approve-for-me' cannot be used with '--sandbox
@@ -55,6 +65,9 @@ refuses the pair with `the argument '--approve-for-me' cannot be used with '--sa
 Ask the user before `--sandbox danger-full-access` or
 `--dangerously-bypass-approvals-and-sandbox`. Never use the latter outside an externally
 sandboxed environment, and treat `--dangerously-bypass-hook-trust` the same way.
+Never pass `--trust` (in the 0.177.3 help): it saves trust for the project and future
+chats, including MCP commands outside the sandbox, and a trusted project's `.codex/`
+config then applies to every later run there.
 
 ## Approval policy (changed in 0.174.0)
 
@@ -115,14 +128,27 @@ inline table under `[projects]`), so the skill does not parse them itself.
 SKILL.md's auto-review check asks Codex instead: `codex debug prompt-input` renders the
 model's prompt as a JSON array of items with the same config loader as a run, locally,
 without a model call or a saved session. The developer message part that opens with
-`<permissions instructions>` holds exactly one of three sentences, set by the effective
-policy and reviewer: `` `approvals_reviewer` is `auto_review`: Sandbox escalations with
-require_escalated will be reviewed ... `` (auto-review, under `on-request` or
-`on-failure`), `Commands are run outside the sandbox if they are approved by the user ...`
-(the human reviewer, under the same two), or `Approval policy is currently never.` (under
-`never`, whatever the reviewer). The rest of the prompt can quote any of them (AGENTS.md
-files arrive as a `user` message), so the check reads only that part and requires exactly
-one of it and exactly one sentence in it. Tested on 0.174.0 (2026-12-10) with separate
+`<permissions instructions>` carries the approval text for the effective policy and
+reviewer. Three sentences tell the cases apart: `` `approvals_reviewer` is `auto_review`:
+Sandbox escalations with require_escalated will be reviewed ... `` (auto-review, under
+`on-request` or `on-failure`), `Commands are run outside the sandbox if they are approved
+by the user ...` (the human reviewer, under the same two), and `Approval policy is
+currently never.` (under `never`, whatever the reviewer).
+
+Part of that text comes from the model catalog, so it depends on the model. Under
+auto-review, the bundled text keeps the human-reviewer paragraph and appends the
+auto-review sentence, while a model whose catalog supplies its own text gets that text in
+place of the paragraph (`approval_text` in
+[prompts/src/permissions_instructions.rs](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/prompts/src/permissions_instructions.rs#L357-L431)).
+On 0.177.3 (2026-12-12), an auto-review prompt rendered with `gpt-6.3-astra` or
+`gpt-6.2-astra` held both sentences, and one rendered with `gpt-6.2-sol` or `gpt-6-luna`
+held the auto-review sentence alone. So the check passes the run's model
+(`-c 'model="..."'`; otherwise `prompt-input` renders the model in `config.toml`), and maps:
+the auto-review sentence, with or without the human-reviewer one, to `on`; the
+human-reviewer sentence alone to `off`; the never sentence alone to `off (policy never)`;
+anything else, or other than exactly one such part, to `CHECK FAILED`. The rest of the
+prompt can quote any of them (AGENTS.md files arrive as a `user` message), so the check
+reads only that part. Tested on 0.174.0 (2026-12-10) with separate
 `CODEX_HOME` fixtures: auto-review on for the user config, a symlinked `CODEX_HOME`, the
 `guardian_subagent` alias, a config with `approval_policy = "on-failure"`, and a project
 `.codex/config.toml` trusted through a header, a literal-string key or an inline table;
@@ -130,9 +156,21 @@ off for no reviewer, the same project folder
 untrusted, a trusted linked worktree without a reviewer, and an AGENTS.md that quotes the
 auto-review sentence; off (policy never) for a config that sets both
 `approvals_reviewer = "auto_review"` and `approval_policy = "never"`, whose runs show
-`approval: never` in the banner. Managed layers, granular policies and `-p` profiles
-(`prompt-input` has no `-p`) were not tested. If an upgrade changes a sentence or the tag,
-the check prints `CHECK FAILED`.
+`approval: never` in the banner.
+
+On 0.177.3 the earlier check, which required the auto-review sentence alone, printed
+`CHECK FAILED` for every auto-review fixture rendered with an Astra model: it failed
+closed, and the table above replaced it. Re-tested on 0.177.3 (2026-12-12), in bash and
+zsh, as shipped (with `-c 'model="gpt-6.3-astra"'`): the same fixtures gave the same
+verdicts, and so did these new ones: a linked worktree of the trusted project that carries
+its `.codex/` folder (on); an AGENTS.md quoting all three sentences under the auto-review,
+no-reviewer and never configs (each config's own verdict); a missing directory and no
+`jq` on `PATH` (`CHECK FAILED`); and the auto-review, no-reviewer and never configs
+rendered with `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6-luna` (on, off, off (policy
+never)). With the old table, the auto-review config gave `CHECK FAILED` again under
+`gpt-6.3-astra` and `on` under `gpt-6.2-sol`. Managed layers, granular policies and `-p`
+profiles (`prompt-input` has no `-p`) were not tested. If an upgrade changes a sentence
+or the tag, the check prints `CHECK FAILED`.
 
 Codex saves an explicitly passed approval policy with the thread ("Only explicit approval
 choices should override the source thread",
@@ -187,12 +225,12 @@ sets `base_instructions` to `REVIEW_PROMPT`). So the skill reviews with a custom
 that reuses the preset's text and ends with the language line (SKILL.md, "Review
 language").
 
-`codex exec review` accepts `-m` and `-o`. Pin the skill defaults with `-m gpt-6.2-sol`,
-`-c 'review_model="gpt-6.2-sol"'`, `-c 'model_reasoning_effort="xhigh"'` and
+`codex exec review` accepts `-m` and `-o`. Pin the skill defaults with `-m gpt-6.3-astra`,
+`-c 'review_model="gpt-6.3-astra"'`, `-c 'model_reasoning_effort="xhigh"'` and
 `-c 'approval_policy="never"'`. Set the sandbox with `-c 'sandbox_mode="read-only"'`.
 The review thread reads `review_model` before falling back to the parent model. [Codex CLI source](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/session/review.rs)
 
-For standalone `codex review`, use `-c 'model="gpt-6.2-sol"'` in place of `-m`, and pass
+For standalone `codex review`, use `-c 'model="gpt-6.3-astra"'` in place of `-m`, and pass
 the same `-c` overrides.
 Use `codex exec review` when you need `-o` to capture the final message.
 
@@ -254,8 +292,8 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
 - **400 "requires a newer version of Codex"** → update with `codex update` or
   `brew upgrade --cask codex`.
 - **A model the release notes announced is missing from the list** → the cache is stale.
-  It refreshes on a real `codex exec` run, not from `codex doctor`, so run something
-  trivial first and re-read the file.
+  It refreshes on a real `codex exec` run or with `codex debug models` (0.177.3), not
+  from `codex doctor`. After an upgrade, run `codex debug models` and re-read the file.
 - Any non-zero exit: stop, report it with the last lines of the run's stderr log, then ask
   for direction rather than retrying blind.
 - Warnings or partial results get summarised to the user with an `AskUserQuestion` about
@@ -265,6 +303,11 @@ Without `--skip-git-repo-check`, a resume outside a trusted directory exits 1 wi
 
 `~/.codex/models_cache.json` carries the live list: slug, default reasoning level, and
 supported efforts per model. Read it rather than trusting a table that has gone stale.
+On 0.177.3, `codex debug models` refreshes it without running a model and prints the
+catalog as JSON (`--bundled` prints the copy shipped in the binary instead). On
+2026-12-12, after the upgrade from 0.174.0, it added `gpt-6.3-astra` and set the file's
+`client_version` to `0.177.3`. That entry lists the efforts `low` to `ultra` plus
+`persistent`, and a 272,000-token `context_window` (500,000 for `gpt-6.2-sol`).
 
 ```bash
 python3 -c "
@@ -278,6 +321,6 @@ for m in d['models']:
 ```
 
 The CLI flags override the corresponding defaults in `~/.codex/config.toml`.
-The skill passes `-m gpt-6.2-sol -c 'model_reasoning_effort="xhigh"'` each time, with
+The skill passes `-m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` each time, with
 `review_model` set explicitly for reviews, and `-c 'approval_policy="never"'` as
 "Approval policy" above says.
