@@ -30,7 +30,7 @@ is the intended shape — each reviewer's blind spot tends to be another's headl
 ## Requires
 
 Codex CLI on `PATH` (`brew install --cask codex`), authenticated via `codex login`.
-The skill defaults to **`gpt-6.2-sol` at effort `xhigh`**. It passes both settings
+The skill defaults to **`gpt-6.3-astra` at effort `xhigh`**. It passes both settings
 explicitly for new runs, resumes, forks, and reviews. Reviews also set `review_model`
 to the selected model. An explicit user choice overrides the corresponding default.
 Runs also pass `-c 'approval_policy="never"'`: from 0.174.0, `codex exec` no longer
@@ -41,7 +41,9 @@ check, which asks Codex's own config loader: they leave the flag out when it pri
 `auto-review: on` or the user asks for `--approve-for-me`, so requests still reach the
 auto-reviewer. A config that sets `approval_policy = "never"` makes the check print
 `auto-review: off (policy never)`, and the run passes the flag.
-The default was tested on Codex CLI **0.174.0** (2026-12-08).
+The default was tested on Codex CLI **0.177.3** (2026-12-12). The auto-review check
+also passes the run's model to `prompt-input`, since the approval text it reads depends
+on the model (seen on 0.177.3).
 
 Reviews and read-only analysis come back in **Vietnamese** by default (since 2026-12-10):
 the skill ends each such prompt with a language line, and a language the user asks for
