@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# kb — search and edit the plans, notes and documents of {{title}} ({{knowledge_repo}}) from any checkout
+# of this repository.
+#
+#   scripts/kb find rollback ledger            the five best sections; Vietnamese works without accents
+#   scripts/kb graph feature:some-feature      what a feature, plan, PR ({{project}}#535) or path relates to
+#   scripts/kb graph plans/reports/x.md        where a file that a comment names by its old path is now
+#   scripts/kb edit my-change                  a folder of its own to edit in
+#
+# The clone is $KB_REPO, or {{knowledge}} beside the main checkout, also when run from a worktree. The
+# documents that stay in this repository are read from this checkout, not from the clone's copy.
+# A link to this script, in ~/bin for example, works too.
+# Exit: kb's own; 2 when there is no clone or no checkout to look beside.
+set -euo pipefail
+# This script is about the checkout it lies in, whatever the caller's git variables name.
+# shellcheck disable=SC2046 # one name to a word
+unset CDPATH $(git rev-parse --local-env-vars)
+
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  from=$(cd -P "$(dirname "$self")" && pwd -P)
+  self=$(readlink "$self")
+  case "$self" in /*) ;; *) self=$from/$self ;; esac
+done
+here=$(cd -P "$(dirname "$self")/.." && pwd -P)
+repo=${KB_REPO:-}
+if [ -z "$repo" ]; then
+  dirs=$(git -C "$here" rev-parse --path-format=absolute --git-dir --git-common-dir) || {
+    echo "kb: $here is not a git checkout, so there is no place to look beside. Set KB_REPO to a clone of {{knowledge}}." >&2
+    exit 2
+  }
+  # In a linked worktree the two folders differ, and git lists the main checkout first.
+  main=$here
+  if [ "${dirs%%$'\n'*}" != "${dirs#*$'\n'}" ]; then main=$(git -C "$here" worktree list --porcelain | sed -n '1s/^worktree //p'); fi
+  repo=$(dirname "$main")/{{knowledge}}
+fi
+if [ ! -f "$repo/tools/kb.py" ]; then
+  {
+    echo "kb: no clone of {{knowledge}} at $repo. Make one:"
+    echo "  git clone -c core.hooksPath=.githooks {{knowledge_url}} '$repo'"
+    echo "  '$repo/tools/kb.py' setup"
+    echo "or set KB_REPO to the clone you have."
+  } >&2
+  exit 2
+fi
+exec python3 "$repo/tools/kb.py" --checkout "{{project}}=$here" "$@"

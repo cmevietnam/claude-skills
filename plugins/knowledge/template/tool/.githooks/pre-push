@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs before every push, also a plain `git push`: the rules on each pushed commit, then the secret scan.
+set -eu
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+top=$(git rev-parse --show-toplevel)
+lines=$(cat)
+printf '%s\n' "$lines" | while read -r _ sha _ _; do
+  case "$sha" in '' | *[!0]*) [ -z "$sha" ] || "$top/tools/kb.py" --repo "$top" check --revision "$sha" ;; esac
+done
+printf '%s' "$lines" | "$top/tools/kb.py" --repo "$top" scan --push

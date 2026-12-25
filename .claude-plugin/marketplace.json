@@ -128,6 +128,26 @@
       ]
     },
     {
+      "name": "knowledge",
+      "source": "./plugins/knowledge",
+      "displayName": "Knowledge repository",
+      "description": "One repository for a project's plans, research, decisions and notes, searchable by people and agents: a server-less search and relations over Markdown, a check and a secret scan before every push, a daily read-only mirror of the documents that stay with the code, and encrypted backups.",
+      "version": "0.1.0",
+      "author": {
+        "name": "hieuvo"
+      },
+      "license": "MIT",
+      "category": "development",
+      "keywords": [
+        "knowledge",
+        "documentation",
+        "plans",
+        "search",
+        "sqlite",
+        "backup"
+      ]
+    },
+    {
       "name": "k8s-local",
       "source": "./plugins/k8s-local",
       "displayName": "Local Kubernetes stack",

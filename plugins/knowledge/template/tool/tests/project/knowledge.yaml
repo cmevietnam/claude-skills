@@ -1,0 +1,83 @@
+# Everything specific to this project. The tool in tools/ reads only this file, so it can serve any project.
+version: 1
+project: app
+worktree_dir: ../app-knowledge.worktrees
+
+# A change under these paths needs the owner's approval in meta/approved.tsv before it can be pushed.
+gated_paths:
+  - notes/
+  - business/
+  - knowledge.yaml
+  - .betterleaks.toml
+
+# Where documents come from. `path` is relative to this clone, `kind` is git (a commit of `branch`) or snapshot
+# (a folder as it is now).
+repos:
+  - id: app
+    kind: git
+    path: "../app"
+    url: https://github.com/example/app
+    branch: main
+
+# Documents that belong to code: edited in their own repository, copied here every day.
+#   - repo: app
+#     type: doc
+#     paths: [docs/deployment.md]
+mirrors: []
+
+# What an import reads (`kb import`), and what `kb audit` proposes. They may go once everything is in.
+#   - name: plans
+#     repo: app
+#     root: plans
+#     include: ["**"]
+#     exclude: ["reports/**", "*/reports/**"]
+#     destination: plans
+#     type: plan
+#     other_files: archive
+sources: []
+
+# References found in running text. They become "mentions" edges, shown by `kb graph --mentions`.
+id_patterns:
+  - name: pull request
+    pattern: '(?<![\w&/#])#(\d{2,4})(?![\w-])'
+    id: "app#{1}"
+  - name: migration
+    pattern: '(?i)\bmig(?:ration)?s?[ :]+(\d{3})(?!\w)'
+    id: "app:mig:{1}"
+  - name: migration file
+    pattern: '(?<!\w)(\d{3})_\w+\.(?:up|down)\.sql'
+    id: "app:mig:{1}"
+  - name: code
+    pattern: '(?<![\w/.-])((?:api|web|backend|mobile|deploy|infra|scripts|e2e)/(?:[\w.@\[\]()-]+/)*[\w.@\[\]-]*\w\.(?:go|rs|sql|ts|tsx|js|mjs|dart|swift|kt|sh|py|ya?ml|json|toml|css))(?!\w)'
+    id: "app:{1}"
+
+scanner:
+  version: "1.10.0"
+  config: .betterleaks.toml
+  # Planted in every scan. A scan that does not report each of them, by this rule, is not a pass.
+  # {hex:N} becomes N random hexadecimal characters, {key:N} N letters and digits in turn,
+  # and {} nothing: it keeps a rule from finding the planted text in this file.
+  canaries:
+    - rule: github-pat
+      text: "token = ghp_{hex:36}"
+    - rule: known-secret-name
+      text: "JWT_{}SECRET: {hex:32}"
+    - rule: generic-api-key
+      text: 'api_key = "{key:40}"'
+  platforms:
+    - id: darwin-arm64
+      url: https://github.com/betterleaks/betterleaks/releases/download/v1.10.0/betterleaks_1.10.0_darwin_arm64.tar.gz
+      archive_sha256: 91eaea97709d3308c7712574a56260539c65fbd0672711537aa68d566ea630b3
+      binary_sha256: 2b65a96778271c636ec161d0afd6cf270c41fbfdc37854ffbad774f02fd20834
+    - id: darwin-x64
+      url: https://github.com/betterleaks/betterleaks/releases/download/v1.10.0/betterleaks_1.10.0_darwin_x64.tar.gz
+      archive_sha256: 71b3f30602856e622008c248b1b47b2ba15b227f4a033e8bfdfa05a21ec7d531
+      binary_sha256: 9c58dfb6b8a2e2bdbf30c92a2a83bf843360b5f8eadc9b970e5509cf42aa58a2
+    - id: linux-arm64
+      url: https://github.com/betterleaks/betterleaks/releases/download/v1.10.0/betterleaks_1.10.0_linux_arm64.tar.gz
+      archive_sha256: 3d7585cbe4f947aef6e31662f65beb5b43b104381a691b6b81b157ebfbb0c02d
+      binary_sha256: 6ea841c67fc0681410d2bf2eabbc9f83a80738bbbdcb45eb1c2c62ec303782aa
+    - id: linux-x64
+      url: https://github.com/betterleaks/betterleaks/releases/download/v1.10.0/betterleaks_1.10.0_linux_x64.tar.gz
+      archive_sha256: 9d9ad503cd5d80d18a939352266c3fcca52f10da9b83cd5cfe646989b13940fe
+      binary_sha256: d9deb306c80b489512bbca87c39bf4b5f529ce1ab43cd8e0aa444c603085db7e

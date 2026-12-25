@@ -1,0 +1,47 @@
+name: Sync mirror
+# Copies the documents that live with the code (`mirrors` in knowledge.yaml) into mirror/, once a day and on demand.
+# One way: nothing is ever written to the source repository. A day without a change makes no commit, and a document
+# that was renamed or removed there fails the job instead of vanishing here.
+#
+# A push made with this job's token starts no other workflow, so `kb save` is the gate: it checks the rules, builds the
+# index and scans for secrets before it pushes.
+on:
+  schedule:
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          path: {{knowledge}}
+      # Read with a deploy key that can only read that repository. It is gone from the disk after this step.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: {{code_repo}}
+          ref: {{branch}}
+          ssh-key: ${{ secrets.CODE_READ_KEY }}
+          persist-credentials: false
+          path: {{project}}
+      - name: Copy, check, scan and push
+        run: |
+          python3 {{knowledge}}/tools/kb.py setup
+          git -C {{knowledge}} config user.name "github-actions[bot]"
+          git -C {{knowledge}} config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 {{knowledge}}/tools/kb.py edit sync-mirror
+          work={{knowledge}}.worktrees/sync-mirror
+          python3 "$work/tools/kb.py" mirror {{project}}={{project}} --revision "origin/{{branch}}"
+          commit=$(git -C {{project}} rev-parse --short=12 HEAD)
+          python3 "$work/tools/kb.py" save -m "docs(mirror): {{project}} at $commit"
