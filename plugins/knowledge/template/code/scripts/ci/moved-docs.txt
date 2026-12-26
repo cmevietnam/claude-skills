@@ -1,0 +1,2 @@
+# Places whose documents live in {{knowledge_repo}}. Read by check-moved-docs.sh, which explains the words.
+moved plans/

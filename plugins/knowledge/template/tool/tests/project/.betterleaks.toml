@@ -1,0 +1,66 @@
+# Betterleaks configuration (gitleaks-compatible). `kb scan` always passes it; nothing else is read.
+
+[extend]
+useDefault = true
+
+# A value next to a name that says it is a secret: APP_SECRET, SMTP_PASSWORD, STRIPE_API_KEY. A literal of 8 or more
+# characters is reported whatever its entropy: a signing key looks like any other hash, and the default rules miss it.
+# Six rules, one per way a value is written next to its name. A secret whose name has another ending is added to the
+# list of endings in all six, and to `keywords`: a rule whose keywords are not in the file is not tried.
+
+[[rules]]
+id = "known-secret-name"
+description = "NAME=v, NAME: v, NAME := v; the value bare, quoted or in backticks"
+regex = '''\b([A-Z][A-Z0-9_]*_(?:SECRET|TOKEN|PASSWORD|PASS|PEPPER|API_KEY|SIGNING_KEY|PRIVATE_KEY|ENCRYPTION_KEY|ACCESS_KEY|ACCESS_KEY_ID|SECRET_KEY))\b["']?[ \t]*(?::=|[:=])[ \t]*["'`]?([^\s"'`]{8,})'''
+secretGroup = 2
+keywords = ["_secret", "_token", "_pass", "_pepper", "_key"]
+
+[[rules]]
+id = "known-secret-name-yaml-block"
+description = "a YAML block scalar: `NAME: |` or `NAME: >`, the value on the next indented line"
+regex = '''\b([A-Z][A-Z0-9_]*_(?:SECRET|TOKEN|PASSWORD|PASS|PEPPER|API_KEY|SIGNING_KEY|PRIVATE_KEY|ENCRYPTION_KEY|ACCESS_KEY|ACCESS_KEY_ID|SECRET_KEY))\b["']?[ \t]*:[ \t]*[|>][-+0-9]{0,2}[ \t]*\r?\n[ \t]+([^\s"'`]{8,})'''
+secretGroup = 2
+keywords = ["_secret", "_token", "_pass", "_pepper", "_key"]
+
+[[rules]]
+id = "known-secret-name-k8s-env"
+description = "a Kubernetes env entry: `- name: NAME`, then `value: v` on the next line"
+regex = '''-[ \t]*name:[ \t]*["']?([A-Z][A-Z0-9_]*_(?:SECRET|TOKEN|PASSWORD|PASS|PEPPER|API_KEY|SIGNING_KEY|PRIVATE_KEY|ENCRYPTION_KEY|ACCESS_KEY|ACCESS_KEY_ID|SECRET_KEY))["']?[ \t]*\r?\n[ \t]*value:[ \t]*["']?([^\s"'`]{8,})'''
+secretGroup = 2
+keywords = ["_secret", "_token", "_pass", "_pepper", "_key"]
+
+[[rules]]
+id = "known-secret-name-setenv"
+description = "Setenv(\"NAME\", \"v\") in any case"
+regex = '''(?i:setenv)\([ \t]*["']([A-Z][A-Z0-9_]*_(?:SECRET|TOKEN|PASSWORD|PASS|PEPPER|API_KEY|SIGNING_KEY|PRIVATE_KEY|ENCRYPTION_KEY|ACCESS_KEY|ACCESS_KEY_ID|SECRET_KEY))["'][ \t]*,[ \t]*["'`]([^\s"'`]{8,})'''
+secretGroup = 2
+keywords = ["_secret", "_token", "_pass", "_pepper", "_key"]
+
+[[rules]]
+id = "known-secret-name-environ"
+description = "environ[\"NAME\"] = \"v\" or env['NAME'] = 'v'"
+regex = '''(?:environ|env)\[[ \t]*["']([A-Z][A-Z0-9_]*_(?:SECRET|TOKEN|PASSWORD|PASS|PEPPER|API_KEY|SIGNING_KEY|PRIVATE_KEY|ENCRYPTION_KEY|ACCESS_KEY|ACCESS_KEY_ID|SECRET_KEY))["'][ \t]*\][ \t]*=[ \t]*["'`]([^\s"'`]{8,})'''
+secretGroup = 2
+keywords = ["_secret", "_token", "_pass", "_pepper", "_key"]
+
+[[rules]]
+id = "known-secret-name-gh-secret"
+description = "gh secret set NAME ... --body v, --body=v or -b v"
+regex = '''gh[ \t]+secret[ \t]+set[ \t]+([A-Z][A-Z0-9_]*_(?:SECRET|TOKEN|PASSWORD|PASS|PEPPER|API_KEY|SIGNING_KEY|PRIVATE_KEY|ENCRYPTION_KEY|ACCESS_KEY|ACCESS_KEY_ID|SECRET_KEY))\b[^\n]*?(?:--body[ \t=]|-b[ \t]+)[ \t]*["']?([^\s"'`]{8,})'''
+secretGroup = 2
+keywords = ["_secret", "_token", "_pass", "_pepper", "_key"]
+
+# What a document writes in place of a value: a reference (op://, ${X}, $(x), {{ x }}, os.Getenv), a whole <placeholder>,
+# a whole $UPPER_CASE variable, the usual placeholder words, the name of a constant, and a run of asterisks. Narrow on
+# purpose: a real value that merely starts with `$` or `<` is reported.
+[[allowlists]]
+description = "references and placeholders, not values"
+targetRules = ["known-secret-name", "known-secret-name-yaml-block", "known-secret-name-k8s-env", "known-secret-name-setenv", "known-secret-name-environ", "known-secret-name-gh-secret"]
+regexTarget = "secret"
+regexes = [
+  '''(?i)^(?:op://|\$\{|\$\(|\{\{|<[a-z0-9_.-]+>$|__env\.|process\.env|os\.getenv|(?:change|replace)[-_]|changeme|your[-_]|xxx|example|dummy|placeholder|redacted)''',
+  '''^\$[A-Z_][A-Z0-9_]*$''',
+  '''^undefined[,;]?$''',
+  '''^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+[,;]?$''',
+  '''^\*+$''',
+]
