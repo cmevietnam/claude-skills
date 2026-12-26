@@ -57,7 +57,7 @@ SKIP_DIRS = {".git", "node_modules", ".next", "dist", "build", "vendor", ".venv"
 DOC_EXT = {".md", ".docx", ".pdf", ".xlsx", ".pptx"}
 TEXT_EXT = {
     ".sh", ".bash", ".py", ".pl", ".js", ".mjs", ".ts", ".tsx", ".go", ".awk", ".jq", ".sql",
-    ".txt", ".tsv", ".csv", ".tmpl", ".tpl", ".html", ".patch", ".diff",
+    ".txt", ".tsv", ".csv", ".tmpl", ".tpl", ".html", ".svg", ".patch", ".diff",
 }
 TEXT_FOLDERS = {"plans", "docs", "research", "reports"}
 # The extension lists already leave out .env*, .pem, .key, *.tfstate and *.tfvars. This also

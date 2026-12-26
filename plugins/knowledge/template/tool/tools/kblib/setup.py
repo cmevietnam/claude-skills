@@ -95,7 +95,8 @@ def session_hooks(repo, out, yes, settings=None):
         value = json.loads(before)
     except ValueError:
         raise Problem("%s is not valid JSON; it was not changed" % settings) from None
-    for event, command, limit in (("SessionEnd", "run --hook", 30), ("SessionStart", "status --hook", 20)):
+    # A timeout in the settings gives a SessionEnd hook 60 s at most.
+    for event, command, limit in (("SessionEnd", "run --hook", 60), ("SessionStart", "status --hook", 20)):
         entries = value.setdefault("hooks", {}).setdefault(event, [])
         if not any("knowledge-backup.py" in hook.get("command", "") for entry in entries for hook in entry.get("hooks", [])):
             entries.append({"hooks": [{"type": "command", "command": "%s %s" % (script, command), "timeout": limit}]})
