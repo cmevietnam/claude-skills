@@ -1,7 +1,7 @@
 {
   "name": "knowledge",
   "description": "One repository for a project's plans, research, decisions and notes, searchable by people and agents: full-text search and relations over Markdown with nothing to install, a check and a secret scan before every push, a daily read-only mirror of the documents that stay with the code, and encrypted backups of what exists on one machine only.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": { "name": "hieuvo" },
   "homepage": "https://github.com/cmevietnam/claude-skills",
   "repository": "https://github.com/cmevietnam/claude-skills",

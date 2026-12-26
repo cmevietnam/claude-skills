@@ -52,6 +52,9 @@ A private repository. For the daily mirror, a read-only deploy key of the code r
 `CODE_READ_KEY`; the user adds both, a key is never shown or pasted in a conversation. Actions needs permission to write
 contents. Run the workflow `Sync mirror` once by hand and see its commit.
 
+A first push of many documents over HTTPS can fail with `HTTP 400` and "the remote end hung up unexpectedly": git sends
+more than its 1 MB buffer in pieces. Repeat it once as `git -c http.postBuffer=157286400 push -u origin main`.
+
 ## 5. The code repository
 
 ```sh

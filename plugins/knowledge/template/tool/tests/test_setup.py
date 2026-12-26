@@ -42,6 +42,7 @@ class Setup(unittest.TestCase):
         after = self.read()
         self.assertEqual(("x", mine["hooks"]["SessionEnd"][0]), (after["model"], after["hooks"]["SessionEnd"][0]))
         self.assertEqual((2, 1), (len(after["hooks"]["SessionEnd"]), len(after["hooks"]["SessionStart"])))
+        self.assertEqual(60, after["hooks"]["SessionEnd"][1]["hooks"][0]["timeout"])
         self.hooks(True)
         self.assertEqual(after, self.read(), "a second run adds nothing")
 

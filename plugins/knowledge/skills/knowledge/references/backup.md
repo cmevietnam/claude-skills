@@ -9,6 +9,8 @@ id). It never replaces or deletes an archive, and never writes anything unencryp
 2. `~/.claude-knowledge/backup-sources.json`, mode 600: `recipient`, `destination` (the synced folder), `repositories`
    (their unpushed commits and untracked documents) and `folders` (documents outside git). The script's own header and
    `load_config` say what each entry holds. One file serves every project on the machine.
+   A folder's documents are always taken; `"all_text": true` adds its scripts, tables, HTML and SVG under 1 MB. Other
+   pictures, fonts, logs, JSON and files named like a secret are never taken: keep those somewhere else.
 3. `tools/kb.py setup --session-hooks` shows the change to Claude Code's user settings and asks: back up at the end of a
    session, warn at the start of one when backups do not land. The hook lives in the user settings and not in this
    plugin, because a plugin's hook gets no extra time when a session ends.
