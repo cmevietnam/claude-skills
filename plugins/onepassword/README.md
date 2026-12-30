@@ -72,21 +72,34 @@ opgate run -- npm run dev     # run the app with the secrets in its env
 opgate copy op://Dev/x/API_KEY
 opgate put myapp DB_URL       # put a secret INTO the vault (--multiline for PEM/JSON)
 opgate audit -n 20            # what was reached for recently
+opgate hook install           # scan every `git push` of this repository for secrets
 ```
 
-Also needed: `jq` (`brew install jq`) for `opgate put` and `opgate import`.
-`opgate doctor` checks for it.
+Also needed: `python3` for the hooks (the Xcode command line tools bring one), and
+`jq` (`brew install jq`) for `opgate put`, `import` and the pre-push scan.
+`opgate doctor` checks for both.
 
-Five test suites, no fingerprint required. Four of them need no vault;
+Eight test suites, no fingerprint required. Seven of them need no vault;
 `test-parser.sh` has an extra section that **measures directly against `op run`** —
 it runs when 1Password is unlocked and skips itself when it is not:
 
 ```bash
-bash plugins/onepassword/scripts/test-guards.sh    # the three PreToolUse hooks
-bash plugins/onepassword/scripts/test-grants.sh    # approval windows, Pre/Post handshake
+bash plugins/onepassword/scripts/test-guards.sh    # the PreToolUse hooks
+bash plugins/onepassword/scripts/test-grants.sh    # approval windows
+python3 -I plugins/onepassword/scripts/test-redact.py  # the output redactor
+bash plugins/onepassword/scripts/test-prepush.sh   # the pre-push scan (needs the pinned scanner)
 bash plugins/onepassword/scripts/test-classify.sh  # secret / config classification
 bash plugins/onepassword/scripts/test-scan.sh      # scanning + item naming
 bash plugins/onepassword/scripts/test-parser.sh    # the dotenv parser vs op run
+bash plugins/onepassword/scripts/test-put.sh       # opgate put, with a fake op
+```
+
+After a change to the read guard, also run the fuzzer. It has bash and zsh run some 800
+random commands on made-up files and compares what they print with what the guard said
+(about a minute, macOS; a finding prints the command, and `--seed` repeats a run):
+
+```bash
+python3 -I plugins/onepassword/scripts/fuzz-guards.py
 ```
 
 ## Moving a project into the vault
@@ -157,40 +170,93 @@ removed.
 
 ## Hooks
 
-The plugin installs three `PreToolUse` hooks and one `PostToolUse` hook:
+Three layers, each for a different leak. None of them prompts.
+
+| Layer         | Runs                    | Stops                                                    |
+| ------------- | ----------------------- | -------------------------------------------------------- |
+| Read guard    | before Bash, Read, Grep | a plaintext secret file being read into the conversation |
+| Redaction     | after Bash, Read, Grep  | a secret value in any other output                       |
+| Pre-push scan | in git, on `git push`   | a secret in a commit leaving the machine                 |
 
 - **Bash** — blocks direct calls to `op` that surface a value (`op item get`,
   `op run`, `--reveal`, `--raw`, `op item share`, `op service-account create`,
   `op connect token create`, and the plain value-printing subcommand), including
-  through `bash -c`, and asks before `cat`/`grep`/`sort`/`diff`/`cp`/`source` on a
-  plaintext secret file.
-- **Read** — asks before the Read tool opens `.env`, `.envrc`, `*.pem`, `id_rsa`,
-  `.netrc`, `.git-credentials`… Skips `.env.example`, `.env.op`, `*.pub`.
-- **Grep** — asks when Grep points straight at a secret file. A directory-wide Grep is
-  **not** asked about (too noisy) and can still read a `.env` inside it — see
-  `security-model.md`.
-- **PostToolUse (Bash|Read|Grep)** — when you approve one of the prompts above, this
-  hook records that decision as a **60-minute window for that one file**, so it is not
-  asked again. It classifies nothing itself: the PreToolUse hook already wrote the key
-  into `pending/<call-id>`, and the only job here is promoting it to a grant.
+  through `bash -c`. It also blocks a command that reads an existing plaintext secret
+  file: `cat .env`, `grep TOKEN .env`, `source .env`, `python3 -c 'open(".env")'`,
+  `for f in .env*; do cat "$f"; done`. The command is parsed the way the shell parses
+  it, so a name in a heredoc, a commit message, `jq .key`, `--exclude=.env` or
+  `ls .env` does not count, and neither does a file that is not there or a read whose
+  output goes nowhere (`cat .env >/dev/null`, `cat .env | wc -l`). Wildcards count when
+  they match a secret file: `cat ~/.ssh/id_*`.
+- **Read | Grep** — blocks the tools on `.env`, `.envrc`, `*.pem`, `id_rsa`, `.netrc`,
+  `.git-credentials`… Skips `.env.example`, `.env.op`, `*.pub`, public certificates,
+  a Grep that only lists or counts files, and a Grep whose glob matches no secret file.
+- **PostToolUse** — replaces secret values in the output with `[REDACTED:<kind>]`
+  before the model sees it: provider tokens, private keys, passwords in URLs,
+  `Authorization` headers, `NAME=value` with a secret name, Kubernetes Secrets, and the
+  entries of `.netrc`, `.pgpass` and `.npmrc`. This covers a directory-wide grep, a
+  script that prints its config, `kubectl get -o yaml`.
+- **PostToolUseFailure** — Claude Code does not let a hook change the output of a
+  command that **failed**. When a secret is in one, you get a message that says so and
+  to rotate it.
+
+A block goes to the model, not to you: it reads the reason and takes the other route
+(`opgate import --dry-run FILE` for the names, `opgate run` for the values). Before
+0.8.0 these hooks asked you instead, on a much looser match. Two weeks of real use were
+315 matches, of which 5 were certain reads. Two weeks replayed through the new rule
+(47,734 commands) give 5 blocks.
 
 The hooks are an **accident-prevention** layer, not a sandbox. The layer that actually
 enforces is the Touch ID gate. Details:
 `skills/onepassword/references/security-model.md`.
 
+## Pre-push scan (`opgate hook`)
+
+```bash
+opgate hook install [DIR]      # this repository, or DIR
+opgate hook status [DIR]
+opgate hook uninstall [DIR]
+```
+
+Installs a `pre-push` hook that scans the commits a push sends with
+[Betterleaks](https://github.com/betterleaks/betterleaks) 1.10.0 (downloaded once,
+checked against a pinned SHA-256 on every run). It works for any git client. It skips
+what the remote branch being pushed to already holds and what the remote's default
+branch holds; commits that are only on some other remote branch are scanned again. It
+uses the repository's `.betterleaks.toml` and `.betterleaksignore` when they exist.
+
+A finding blocks the push and shows rule, `file:line`, commit and fingerprint, never
+the value. It also blocks when it cannot tell: scanner missing or changed, an
+unreadable range, or a configuration that does not find a planted fake token. To get
+past it, `git push --no-verify` is git's own switch.
+
+It leaves alone a `pre-push` hook it did not write, that you changed since, or that is a
+symbolic link. It does
+not write into a hooks directory the repository tracks, or into one outside the
+repository (a global `core.hooksPath` runs for every repository); add
+`opgate hook pre-push "$@"` to that hook instead. `opgate hook status` exits 1 when a
+push from there would not be scanned.
+
 ## Approval windows (`unlock` / `grants` / `lock`)
 
 ```bash
+opgate unlock .env                     # let Claude read this file for 60 minutes
+opgate unlock --minutes 480 .env       # longer, up to 8 hours
 opgate grants                          # which windows are open, and for how long
-opgate unlock --minutes 60 .env        # open one up front, with one Touch ID
 opgate lock                            # close them all now
 opgate lock .env                       # close exactly one file
 ```
 
+`unlock` takes one Touch ID. Inside the window the hooks do not block a read of that
+file, and show it as it is when the command does nothing else: `cat .env`,
+`grep PORT .env`, `cd api && cat .env | sort`. Any other command in the same line
+(`cat .env; env`, `cat .env notes.txt`, `source .env`, python, awk, a long option such as
+`--color`) gets the whole output redacted as usual.
+
 These affect the hook layer only. They cannot skip a Touch ID prompt, cannot reach the
-vault, and never turn a `deny` into an `allow` — direct `op` calls stay blocked as
-before. A window is keyed by **resolved path**, so approving `.env` does not open
-`.env.production`, and a command reading two secret files needs both windows.
+vault, and never open direct `op` calls. A window is keyed by **resolved path**, so
+unlocking `.env` does not open `.env.production`, and a command reading two secret
+files needs both windows.
 
 `opgate doctor` warns when a window is still open. Why this is a different trade from
 the removed `OPGATE_TTL`: see `security-model.md`.
@@ -219,7 +285,7 @@ apart it is easy to tap the wrong one; read the description line before you do.
 `~/.local/state/opgate/access.log` (chmod 600), tab-separated:
 `time · status · caller · project · action · variable names`. It holds no values.
 
-Statuses relating to approval windows: `GRANT` (opened; the action field is `unlock`
-or `auto`), `GRANT-USED` (one time a hook let something through because of a window),
+Statuses relating to approval windows: `GRANT` (opened; the action field is `unlock`,
+or `auto` in records from before 0.8.0), `GRANT-USED` (one time a hook let something through because of a window),
 `GRANT-REVOKED`. A grant that exists with no matching `GRANT` record is a sign
 somebody wrote the file themselves — that is **evidence**, not a blocking mechanism.

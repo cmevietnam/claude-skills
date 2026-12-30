@@ -1,5 +1,5 @@
 {
-  "description": "Keep secret values out of the transcript: block direct `op` calls, ask before reading a plaintext secret file, and remember an approval for 60 minutes so the same file is not re-asked all session.",
+  "description": "Keep secret values out of the transcript without prompting: deny direct `op` calls and reads of an existing plaintext secret file, and redact secret values from what Bash, Read and Grep print.",
   "hooks": {
     "PreToolUse": [
       {
@@ -13,21 +13,11 @@
         ]
       },
       {
-        "matcher": "Read",
+        "matcher": "Read|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/guard-read.sh",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "Grep",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/guard-grep.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/guard-files.sh",
             "timeout": 10
           }
         ]
@@ -39,7 +29,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/remember-approval.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/redact-output.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/redact-output.sh",
             "timeout": 10
           }
         ]
