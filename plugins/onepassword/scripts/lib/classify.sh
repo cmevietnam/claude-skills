@@ -86,7 +86,11 @@ is_op_ref() {
   (( n >= 3 && n <= 4 ))
 }
 
+# LC_ALL=C in both: under a UTF-8 locale macOS now collates [a-z] so that it also
+# matches capitals, and _swapcase then dropped them. JWT_SECRET came out empty and
+# classified as `ambiguous`.
 _toupper() {
+  local LC_ALL=C
   local s="$1" out="" i c
   for (( i = 0; i < ${#s}; i++ )); do
     c="${s:i:1}"
@@ -99,6 +103,7 @@ _toupper() {
 }
 
 _tolower() {
+  local LC_ALL=C
   local s="$1" out="" i c
   for (( i = 0; i < ${#s}; i++ )); do
     c="${s:i:1}"

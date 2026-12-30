@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Time-bounded approval windows for LAYER 3 ONLY — the PreToolUse guards.
+# Time-bounded approval windows for the Claude Code hooks ONLY: the PreToolUse guards
+# and the output redactor.
 #
-# What this is for: the guards answer "ask" every time the agent reaches for a
-# plaintext secret file, and re-answering that prompt for the same file thirty
-# times in one session trains you to stop reading it. A grant records that you
-# already said yes to one specific file, and lets the guard answer "allow" until
-# the window closes.
+# What this is for: the guards deny a read of a plaintext secret file, and
+# redact-output.sh takes secret values out of what a tool prints. A grant records
+# that you approved the contents of one specific file with Touch ID (`opgate
+# unlock`), and both stay quiet about that file until the window closes. It never
+# answers "allow": the call still goes through the normal permission flow.
 #
 # What this is NOT for: the Touch ID gate in gate.sh. That gate is the layer that
 # actually enforces something, and an earlier OPGATE_TTL that cached it was
@@ -31,26 +32,13 @@
 # at one it prepared. Tests isolate themselves by overriding HOME instead.
 OPGATE_STATE_HOME="$HOME/.local/state/opgate"
 OPGATE_GRANT_DIR="$OPGATE_STATE_HOME/grants"
-OPGATE_PENDING_DIR="$OPGATE_STATE_HOME/pending"
 
-# The auto-remember window is a hard-coded constant, not a knob. A knob that
-# widens a security window is a knob the thing being guarded can turn: an agent
-# that can set OPGATE_GRANT_MINUTES=480 has silently bought itself a working day.
-# `opgate unlock --minutes N` can ask for longer, because that path shows the
-# number on the Touch ID sheet before it takes effect.
+# Constants, not knobs. A knob that widens a security window is a knob the thing being
+# guarded can turn: an agent that can set OPGATE_GRANT_MINUTES=480 has silently bought
+# itself a working day. `opgate unlock --minutes N` can ask for longer, because that
+# path shows the number on the Touch ID sheet before it takes effect.
 OPGATE_GRANT_DEFAULT_MINUTES=60
 OPGATE_GRANT_MAX_MINUTES=480
-
-# A pending record is written when a guard says "ask" and consumed when the tool
-# actually runs. If you decline, nothing consumes it, so it has to expire on its
-# own or the directory fills with keys to files you said no to.
-OPGATE_PENDING_MAX_SECONDS=900
-
-# Permission modes in which "the tool ran" is evidence that you approved it.
-# Allowlist rather than denylist: under bypassPermissions or dontAsk no prompt is
-# shown at all, so a PostToolUse firing proves nothing, and an unrecognised future
-# mode must land on "record nothing" rather than "record".
-OPGATE_GRANT_MODES=' default plan acceptEdits '
 
 # --- small helpers ----------------------------------------------------------
 
@@ -78,8 +66,8 @@ grant_audit() { # <status> <action> <detail>
 
 # --- keys -------------------------------------------------------------------
 
-# Absolute, symlink-resolved path. The file itself need not exist — Read on a
-# missing .env still asks, and still deserves a stable key.
+# Absolute path with the directory's symlinks resolved. canonical() in
+# secret_reads.py must give the same answer, or a window is never found.
 grant_canonical_path() { # <path> [cwd]
   local p="${1:-}" base dir rdir
   [[ -n "$p" ]] || return 1
@@ -96,17 +84,16 @@ grant_canonical_path() { # <path> [cwd]
   printf '%s/%s' "${rdir%/}" "$base"
 }
 
-# Filename for a canonical path. Pure bash, no fork: this runs on the hot path of
-# every guarded Bash call. Collisions are possible after the character squeeze and
-# the length cap, and are harmless — grant_active re-checks the full path stored
-# inside the file, so a collision fails closed to "ask" rather than open.
+# Filename for a canonical path: its SHA-256, so two paths never share a window and the
+# locale does not matter. It costs a process, but only a call that reads a secret file
+# gets here.
 grant_slot() { # <canonical-path>
-  local s="${1//[!A-Za-z0-9._-]/_}"
-  # NOT `${s: -120}`: a negative offset larger than the string returns the empty
-  # string in bash, and an empty slot name makes every path resolve to the grants
-  # directory itself. Every grant then silently failed to be written.
-  (( ${#s} > 120 )) && s="${s:${#s}-120}"
-  printf '%s' "$s"
+  local sum
+  if [[ -x /usr/bin/shasum ]]; then sum=$(printf '%s' "$1" | /usr/bin/shasum -a 256)
+  else sum=$(printf '%s' "$1" | sha256sum); fi 2>/dev/null
+  sum="${sum%% *}"
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf 'g-%s' "$sum"
 }
 
 # --- grants -----------------------------------------------------------------
@@ -121,15 +108,14 @@ grant_slot() { # <canonical-path>
 grant_active() { # <canonical-path>
   local canon="${1:-}" slot file line ver exp origin sess path now
   [[ -n "$canon" ]] || return 1
-  slot=$(grant_slot "$canon")
+  slot=$(grant_slot "$canon") || return 1
   file="$OPGATE_GRANT_DIR/$slot"
   [[ -f "$file" ]] || return 1
   IFS= read -r line <"$file" 2>/dev/null || return 1
   IFS=$'\t' read -r ver exp origin sess path <<<"$line"
   [[ "$ver" == v1 ]] || return 1
   [[ "$exp" =~ ^[0-9]+$ ]] || return 1
-  # The stored path is the authority, not the filename. Without this check a slot
-  # collision would hand one file's approval to a different file.
+  # The stored path is the authority, not the filename.
   [[ "$path" == "$canon" ]] || return 1
   now=$(_grant_now)
   (( exp > now )) || return 1
@@ -141,48 +127,49 @@ grant_open() { # <path> <minutes> <origin> [session]
   # Canonicalise here too, not only in the callers. A caller that passes an
   # uncanonical path would otherwise write a grant under a key nothing ever looks
   # up — a window that silently does nothing, which is the worst kind.
-  local canon minutes="$2" origin="$3" sess="${4:-unknown}" exp
+  local canon minutes="$2" origin="$3" sess="${4:-unknown}" exp slot
   canon=$(grant_canonical_path "$1") || return 1
-  [[ "$minutes" =~ ^[0-9]+$ ]] || return 1
+  [[ "$minutes" =~ ^[0-9]{1,9}$ ]] || return 1
+  minutes=$(( 10#$minutes ))  # 010 is ten, not eight
   (( minutes >= 1 )) || return 1
+  slot=$(grant_slot "$canon") || return 1
   (( minutes <= OPGATE_GRANT_MAX_MINUTES )) || minutes=$OPGATE_GRANT_MAX_MINUTES
   mkdir -p -- "$OPGATE_GRANT_DIR" 2>/dev/null || return 1
   chmod 700 "$OPGATE_STATE_HOME" "$OPGATE_GRANT_DIR" 2>/dev/null || true
   exp=$(( $(_grant_now) + minutes * 60 ))
-  local file="$OPGATE_GRANT_DIR/$(grant_slot "$canon")"
+  local file="$OPGATE_GRANT_DIR/$slot"
   # umask so the window is never briefly world-readable between create and chmod.
   ( umask 077
     printf 'v1\t%s\t%s\t%s\t%s\n' "$exp" "$(_grant_clean "$origin")" \
-      "$(_grant_clean "$sess")" "$canon" >"$file" ) || return 1
+      "$(_grant_clean "$sess")" "$canon" >"$file" ) 2>/dev/null || return 1
   chmod 600 "$file" 2>/dev/null || true
-  # The action field carries the origin, so `opgate audit` distinguishes a window
-  # you opened on purpose from one an approval opened for you.
+  # The action field carries the origin. Before 0.8.0 an approved prompt opened
+  # windows too, recorded as `auto`; now it is always `unlock`.
   grant_audit "GRANT" "$origin" "${minutes}m ${canon}"
   return 0
 }
 
-grant_revoke() { # <path>
-  local canon file
-  canon=$(grant_canonical_path "$1") || return 1
-  file="$OPGATE_GRANT_DIR/$(grant_slot "$canon")"
+grant_revoke() { # <path>: 1 = no window there, 2 = it could not be closed
+  local canon slot file
+  canon=$(grant_canonical_path "$1") && slot=$(grant_slot "$canon") || return 1
+  file="$OPGATE_GRANT_DIR/$slot"
   [[ -f "$file" ]] || return 1
-  rm -f -- "$file" 2>/dev/null || return 1
+  rm -f -- "$file" 2>/dev/null || return 2
   grant_audit "GRANT-REVOKED" "lock" "${canon##*/}"
   return 0
 }
 
+# Prints how many it closed; fails when one is left. Dotfiles too: before 0.8.0 a slot
+# name could start with a dot.
 grant_revoke_all() {
-  local n=0 f
-  # Always print a count: `opgate lock` interpolates it, and an empty string there
-  # reads as a broken command rather than "there was nothing open".
-  [[ -d "$OPGATE_GRANT_DIR" ]] || { printf 0; return 0; }
-  for f in "$OPGATE_GRANT_DIR"/*; do
+  local n=0 rc=0 f
+  for f in "$OPGATE_GRANT_DIR"/* "$OPGATE_GRANT_DIR"/.[!.]*; do
     [[ -f "$f" ]] || continue
-    rm -f -- "$f" 2>/dev/null && n=$(( n + 1 ))
+    if rm -f -- "$f" 2>/dev/null; then n=$(( n + 1 )); else rc=1; fi
   done
   (( n )) && grant_audit "GRANT-REVOKED" "lock" "all ($n)"
   printf '%s' "$n"
-  return 0
+  return "$rc"
 }
 
 # Prints "<seconds-left><TAB><origin><TAB><path>" per live grant, and sweeps the
@@ -199,99 +186,4 @@ grant_list() {
     if (( exp <= now )); then rm -f -- "$f"; continue; fi
     printf '%s\t%s\t%s\n' $(( exp - now )) "$origin" "$path"
   done
-}
-
-# --- pending ----------------------------------------------------------------
-#
-# The bridge between the two hooks. A PreToolUse guard that answers "ask" writes
-# the exact keys it would grant, filed under the tool_use_id; PostToolUse promotes
-# them without re-deciding anything. That is the whole point: one classifier, in
-# one place, so the two hooks cannot drift apart about what counts as a secret
-# file. PostToolUse never runs for a call you declined, so a promotion is your yes.
-
-# The key that lets the two hooks hand something to each other. It has to be the
-# same string in PreToolUse and PostToolUse for one tool call, and different for
-# every other call.
-#
-# `tool_use_id` is the right answer and is what we use. The digest fallback exists
-# because the whole feature is silent when this key is missing — no error, no
-# window, just a prompt that keeps coming back and no way to tell why. tool_input
-# is identical in both events, so its digest is a serviceable substitute. Two
-# byte-identical calls then share a key, which is harmless: a pending record is
-# consumed once, and a call that ran is a call you approved.
-grant_call_id() { # <payload>
-  local id=""
-  command -v jq >/dev/null 2>&1 || { printf ''; return 0; }
-  id=$(printf '%s' "$1" | jq -r '.tool_use_id // ""' 2>/dev/null) || id=""
-  if [[ -z "$id" ]]; then
-    id=$(printf '%s' "$1" | jq -Sc '.tool_input // {}' 2>/dev/null \
-         | /usr/bin/shasum -a 256 2>/dev/null | cut -c1-40) || id=""
-    [[ -n "$id" ]] && id="ti-$id"
-  fi
-  printf '%s' "$id"
-}
-
-_pending_file() { # <call-id>
-  local id="${1//[!A-Za-z0-9._-]/_}"
-  (( ${#id} > 80 )) && id="${id:${#id}-80}"
-  printf '%s/%s' "$OPGATE_PENDING_DIR" "$id"
-}
-
-# True while any pending record is waiting to be promoted. Pure bash, no fork:
-# this is the fast bail for a PostToolUse hook that runs after every Read, Grep
-# and Bash call, the overwhelming majority of which have nothing to do with
-# secrets. An empty glob leaves the literal `*`, which -e rejects.
-pending_any() {
-  local f
-  for f in "$OPGATE_PENDING_DIR"/*; do
-    [[ -e "$f" ]] && return 0
-  done
-  return 1
-}
-
-pending_sweep() {
-  [[ -d "$OPGATE_PENDING_DIR" ]] || return 0
-  find "$OPGATE_PENDING_DIR" -type f -mmin +$(( OPGATE_PENDING_MAX_SECONDS / 60 )) \
-    -delete 2>/dev/null || true
-}
-
-pending_write() { # <tool-use-id> <canonical-path>...
-  local id="${1:-}"; shift
-  [[ -n "$id" && $# -gt 0 ]] || return 1
-  mkdir -p -- "$OPGATE_PENDING_DIR" 2>/dev/null || return 1
-  chmod 700 "$OPGATE_STATE_HOME" "$OPGATE_PENDING_DIR" 2>/dev/null || true
-  local file; file=$(_pending_file "$id")
-  ( umask 077; printf '%s\n' "$@" >"$file" ) || return 1
-  chmod 600 "$file" 2>/dev/null || true
-  pending_sweep
-  return 0
-}
-
-# Turn a pending record into grants. Returns 1 when there is nothing to promote,
-# which is the ordinary case for every unguarded tool call.
-pending_promote() { # <tool-use-id> <minutes> <origin> [session]
-  local id="${1:-}" minutes="$2" origin="$3" sess="${4:-unknown}"
-  [[ -n "$id" ]] || return 1
-  local file; file=$(_pending_file "$id")
-  [[ -f "$file" ]] || return 1
-
-  # Read before unlinking: the record is consumed exactly once either way, but
-  # reading a file we have already removed silently promotes nothing.
-  local body age now mtime
-  body=$(cat -- "$file" 2>/dev/null) || body=""
-  now=$(_grant_now)
-  mtime=$(/usr/bin/stat -f %m "$file" 2>/dev/null || stat -c %Y "$file" 2>/dev/null) || mtime=0
-  [[ "$mtime" =~ ^[0-9]+$ ]] || mtime=0
-  age=$(( now - mtime ))
-  rm -f -- "$file" 2>/dev/null || true
-
-  # A pending record older than the window is not evidence of a fresh approval.
-  (( age >= 0 && age <= OPGATE_PENDING_MAX_SECONDS )) || return 1
-
-  local p n=0
-  while IFS= read -r p; do
-    [[ -n "$p" ]] || continue
-    grant_open "$p" "$minutes" "$origin" "$sess" && n=$(( n + 1 ))
-  done <<<"$body"
-  (( n > 0 ))
 }

@@ -65,11 +65,16 @@ that exits 0.
 `<concealed by 1Password>` in the child process's stdout and stderr. `--no-masking`
 is never used.
 
-**Layer 3 — the hooks.** Block direct `op read` calls, and ask before a plaintext
-secret file is opened. Accident prevention, not a sandbox. One approval opens a
-**60-minute window for that one file** — see "Approval windows" below.
+**Layer 3 — the hooks.** Block direct `op read` calls and reads of an existing
+plaintext secret file, and replace secret values in what Bash, Read and Grep print.
+Accident prevention, not a sandbox. `opgate unlock` opens **one file for 60 minutes** —
+see "Approval windows" below.
 
-**Layer 4 — the audit log.** `~/.local/state/opgate/access.log`, chmod 600. It holds
+**Layer 4 — the pre-push scan.** `opgate hook install` puts a secret scan in a
+repository's own `pre-push` hook. It is the only layer about secrets in source code:
+the others watch what reaches the model. See "The pre-push scan" below.
+
+**Layer 5 — the audit log.** `~/.local/state/opgate/access.log`, chmod 600. It holds
 variable names and references only, never values. It is neither signed nor
 tamper-proof, and `OPGATE_CALLER` is set by the caller, so the caller field is a hint
 rather than an authenticated identity.
@@ -101,14 +106,47 @@ dev` hands the secrets to a process whose `package.json` the agent may have just
   command carries the secret out in an encoding the masking does not recognise. That
   is a 1Password limitation, and it is why "read the command on the sheet" is not
   empty advice.
-- **A Grep across a whole directory** reads any `.env` inside it without the hook
-  asking. The Grep hook only fires when Grep points straight at a secret file;
-  asking on every directory-wide Grep would be too noisy for anyone to keep reading.
+- **A failed command's output cannot be redacted.** Claude Code runs
+  PostToolUseFailure instead of PostToolUse when a command exits non-zero, and that
+  event cannot replace the output (measured on 2.1.358). The hook can only tell you, so
+  that you can rotate. The read guard still covers `cat .env; false`.
+- **Redaction knows shapes and names, nothing else.** A bare value with no known prefix
+  and no secret name beside it goes through: `echo "$DB_PASSWORD"`, a password in prose,
+  a short password in JSON (`"password": "hunter2"`). It also lets values through that
+  read as fixtures or resource names (`DB_PASSWORD=app_local_pass`,
+  `STAGING_SECRET=acme-staging-secrets`), because redacting those made ordinary code
+  unreadable. A real secret that contains the word `test` or `local` between separators
+  is in that group. So is a password that has the exact form of a shell variable
+  (`$tr0ngpass`), and one with spaces that starts with a short word, unless the line
+  stands among other `NAME=value` lines as in the output of `env`.
+- **Notebooks, images and PDFs** opened with Read, MCP tools, and output streamed by
+  Monitor are not redacted.
+- **The original output is still captured by telemetry** when OpenTelemetry export is
+  on; Claude Code records it before the hook runs.
 
-**The hook's tokenizer** matches tokens without understanding context: `git commit -m
+**The `op` rule** matches tokens without understanding context: `git commit -m
 "docs: op read"` is blocked by mistake because the two tokens sit next to each other.
 The window is 6 tokens after `op`, so prose mentioning `op` and `read` further apart
 gets through. Accepted.
+
+**The secret-file rule** parses the command (`scripts/lib/secret_reads.py`), and does
+not follow everything: `find -exec cat`, `echo .env | xargs cat`, `git show HEAD:.env`,
+a path built at run time, the positional parameters of `bash -c`, a remote shell, a
+harmlessly named symlink, a search over a bare `*`, `**/` inside `node_modules` or past
+the first second of walking, a Grep past the first 20,000 entries of a tree. Redaction is
+what stands behind those, and it does not read encodings or tables: `xxd` and
+`column -s= -t` over such a path come out as they are. A command it cannot parse is blocked when it names both a reader and an
+existing secret file. When python3 is missing or the call itself is unreadable, every
+command that names a secret file is blocked; one that only holds a wildcard is not, or
+such a machine could run almost nothing.
+
+It also blocks some commands that print no content, on purpose. Inside python, node,
+ruby, perl or php code every quoted secret name counts as a read, so
+`python3 -c 'print(".env")'` is blocked: telling a mention from a read there would open
+more than it closes. `x=$(cat .env)` and `read -r x < .env` are blocked because the next
+command can print `$x`, and an assignment or a `cd` that may not run is taken as one that
+did. Where bash and zsh read a line differently (`$files[1]`, `**/`, `$cmd` with a space
+in it), a file that either of them would print counts.
 
 **Patched, but only a speed bump:**
 
@@ -131,40 +169,44 @@ gets through. Accepted.
   in the same directory. The **layer 3** approval window reuses that idea at a very
   different layer — read "Approval windows" before concluding they are the same thing.
 
+## Why the hooks do not ask
+
+They used to. The guard answered "ask" when a command held a reader word and a
+secret-looking name anywhere in it, and an approval opened a 60-minute window. Replaying
+two weeks of real sessions (45,863 Bash calls) through that rule gave 315 matches: 202
+only mentioned a name inside a heredoc, 107 named something no program was going to
+open, 5 were certain reads. The window did not help either. It was only recorded in
+permission modes where the code assumed a prompt is shown, and `auto` and
+`bypassPermissions` were not on that list, although a hook's "ask" does prompt there.
+
+A prompt that is wrong nine times in ten trains you to say yes, so it protected nothing.
+Now the rule is precise, the answer is "deny" with the route to take instead, and the
+broad part of the job moved to redaction, which looks at what actually came out.
+
 ## Approval windows — layer 3 only
 
-The guards used to answer "ask" every single time the agent reached for a plaintext
-secret file. Answering the same prompt about the same `.env` thirty times in one
-session is how you stop reading prompts, so an approval now opens a **60-minute
-window for that one file**. Inside the window the guard answers "allow"; outside it,
-nothing changes.
+A window says: the contents of this one file may reach the model until the time is up.
+The read guard lets the file through (it stays silent and the normal permission flow
+applies; it never answers "allow") and redaction leaves it alone.
 
-How a window opens, and why neither path is somewhere an agent can quietly stand:
-
-- **You approved a prompt.** The PreToolUse guard writes the key it would grant into
-  `pending/<call-id>`; the PostToolUse hook promotes it. Claude Code does not run
-  PostToolUse for a call that was denied or cancelled, so a promotion is your yes and
-  nothing else. The Post hook does no classification of its own — it only promotes
-  what the guard already decided, so the two hooks cannot drift apart about what
-  counts as a secret file.
-- **`opgate unlock --minutes N <path>…`**, which is Touch ID gated even though it
-  moves no secret value. That is what makes a window traceable: every one opened
-  legitimately has a `GRANT` record in `opgate audit`.
-
-Deliberate limits:
-
-- **Per file, by resolved path.** Approving `.env` does not open `.env.production`,
+- **`opgate unlock --minutes N <path>…` is the only way to open one**, and it is Touch ID
+  gated even though it moves no secret value. That is what makes a window traceable:
+  every one opened legitimately has a `GRANT` record in `opgate audit`.
+- **Per file, by resolved path.** Opening `.env` does not open `.env.production`,
   and a command that touches two secret files needs both windows open.
-- **Never over a `deny`.** A window makes a plaintext file quieter. It has no effect
-  on the branch that blocks direct `op` calls, which stays denied.
-- **The auto-remember length is a constant, not an environment variable.** A knob
-  that widens a security window is a knob the guarded thing can turn. `unlock` may
-  ask for longer (up to 8h) because that number appears on the Touch ID sheet before
-  it takes effect.
-- **Modes where nothing was asked record nothing.** Under `bypassPermissions`,
-  `dontAsk` or `auto` no prompt is shown, so the tool running proves nothing. The
-  check is an allowlist (`default`, `plan`, `acceptEdits`), so an unrecognised future
-  mode also records nothing.
+- **Only that file's output.** Output is shown as it is only when every command in the
+  line is on a short list: `cd`, literal `echo`, `printf`, `test` and assignments, and
+  readers that print their input and nothing else, with options known to keep it so
+  (`Reader.alone` in `secret_reads.py`). Everything not on the list gets the whole output
+  redacted: `cat .env; env`, `cat .env notes.txt`, `source .env`, python, awk, a function
+  definition, a Grep over a directory. An earlier version listed what was *not* allowed
+  and forgot `export`, `set` and whatever writes to stderr, so every other secret in the
+  environment went through beside an open file.
+- **Never over the `op` rule.** A window makes a plaintext file readable. It has no
+  effect on the branch that blocks direct `op` calls, which stays denied.
+- **The default length is a constant, not an environment variable.** A knob that widens a
+  security window is a knob the guarded thing can turn. `unlock` may ask for longer (up
+  to 8h) because that number appears on the Touch ID sheet before it takes effect.
 - **Unparsable is not approved.** A grant file with the wrong version, a non-numeric
   expiry, or a path that does not match the file being opened is treated as no grant.
 
@@ -187,6 +229,33 @@ evidence rather than prevention, the same trade as the gate binary hash: every w
 opened writes `GRANT` and every window used writes `GRANT-USED`, so a grant with no
 matching record in `opgate audit` is a forgery you can see. `opgate grants` lists what
 is open, `opgate lock` closes it, and `opgate doctor` warns about any window it finds.
+
+## The pre-push scan
+
+`opgate hook install` writes a `pre-push` hook that runs a pinned Betterleaks over the
+commits a push sends. What it relies on, and what it does not see:
+
+- **What the remote already has is asked narrowly.** A commit is skipped when it is in
+  the sha git reports for the branch being updated, or in your copy of the remote's
+  default branch. Your copies of other remote branches are not trusted: they outlive a
+  branch that was deleted on the remote, perhaps because of the secret in it. The price
+  is that commits of a stacked branch are scanned again.
+
+- **The scanner's "clean" is checked, not believed.** An empty configuration file makes
+  Betterleaks report "no leaks found" with exit 0, and so does an allowlist that matches
+  every path. So every run first has to find a random fake token, committed to a file in
+  a throwaway repository, with the same configuration. A configuration that switches off
+  other rules, or allowlists the one path your secret is in, still passes. A range it cannot read ends in "no leaks
+  found in partial scan"; that blocks. The binary's SHA-256 is checked before it runs, and
+  none of your `BETTERLEAKS_*` or `GITLEAKS_*` variables reach it.
+- **History counts.** A secret added in one commit and deleted in the next is still sent,
+  so it is still found. What a merge commit itself changed is scanned too.
+- **It is a convenience against mistakes.** `git push --no-verify` skips it, a repository
+  without the hook has nothing, and a `.betterleaksignore` line silences a finding. The
+  scan in CI is the one nobody can skip; this one is there because CI finds the secret
+  after it is on the server.
+- **Not seen:** files git treats as binary (including those marked `-diff` in
+  `.gitattributes`), tag messages, submodule contents, and what an octopus merge changed.
 
 ## What the prompt says, and what it does not
 

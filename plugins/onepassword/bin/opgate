@@ -20,7 +20,14 @@ case $- in *x*) set +x ;; esac
 case $- in *v*) set +v ;; esac
 unset BASH_XTRACEFD
 
-OPGATE_BIN_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# Follow symlinks: installed as a link in ~/.local/bin, this looked for its
+# libraries next to the link and died.
+_self="${BASH_SOURCE[0]}"
+while [[ -L "$_self" ]]; do
+  _link=$(readlink "$_self")
+  case "$_link" in /*) _self="$_link" ;; *) _self="$(dirname -- "$_self")/$_link" ;; esac
+done
+OPGATE_BIN_DIR=$(cd -- "$(dirname -- "$_self")" && pwd)
 OPGATE_SCRIPT_DIR=$(cd -- "$OPGATE_BIN_DIR/../scripts" && pwd)
 # shellcheck source=../scripts/lib/common.sh
 source "$OPGATE_SCRIPT_DIR/lib/common.sh"
@@ -32,6 +39,8 @@ source "$OPGATE_SCRIPT_DIR/lib/classify.sh"
 source "$OPGATE_SCRIPT_DIR/lib/scan.sh"
 # shellcheck source=../scripts/lib/grants.sh
 source "$OPGATE_SCRIPT_DIR/lib/grants.sh"
+# shellcheck source=../scripts/lib/prepush.sh
+source "$OPGATE_SCRIPT_DIR/lib/prepush.sh"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -52,15 +61,18 @@ opgate — Touch ID-gated access to 1Password secrets
   opgate audit  [-n N]                  read the access log
   opgate build                          rebuild the Touch ID gate binary + record its hash
 
-  opgate unlock [-m MIN] PATH...        stop the Read/Grep/Bash hook asking about
-                                        these exact files for MIN minutes (60)
+  opgate unlock [-m MIN] PATH...        let the Read/Grep/Bash hooks show these exact
+                                        files, unredacted, for MIN minutes (60)
   opgate grants                         list the open windows and their time left
   opgate lock   [PATH...]               close them (no argument = close every one)
+
+  opgate hook install [DIR]             scan every `git push` of a repository for secrets
+  opgate hook status|uninstall [DIR]    is it installed / remove it
 
 There is no `opgate read` — deliberately. See references/security-model.md.
 Every command that touches a secret asks for Touch ID; no cache, no way to turn it off.
 
-`unlock`/`lock`/`grants` only affect how often the hook re-asks about a plaintext
+`unlock`/`lock`/`grants` only affect what the Claude Code hooks do about a plaintext
 file already on your disk. They cannot skip a Touch ID prompt and cannot reach the
 vault. See references/security-model.md.
 
@@ -538,6 +550,22 @@ cmd_doctor() {
     bad "no jq (opgate put needs it) → brew install jq"; fail=1
   fi
 
+  # The Claude Code hooks are python: without it the read guard blocks every command
+  # that names a secret file, and nothing is redacted.
+  if python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    ok "python3 for the hooks"
+  else
+    bad "no python3 3.8 or later on PATH (the hooks need it) → xcode-select --install"; fail=1
+  fi
+
+  if git rev-parse --show-toplevel >/dev/null 2>&1; then
+    if ( _hook_status . ) >/dev/null 2>&1; then
+      ok "pre-push secret scan is installed in this repository"
+    else
+      warn "no working pre-push secret scan in this repository → opgate hook status"
+    fi
+  fi
+
   if command -v op >/dev/null 2>&1; then
     if op vault list --format json </dev/null >/dev/null 2>&1; then
       ok "op is authorized (desktop app integration)"
@@ -956,9 +984,8 @@ cmd_items() {
 
 # --- approval windows (layer 3 only) ----------------------------------------
 #
-# These do not touch the vault and cannot weaken the Touch ID gate. They control
-# how often the PreToolUse guards re-ask about a plaintext file already sitting on
-# your disk. See lib/grants.sh for why that is a different trade from OPGATE_TTL,
+# These do not touch the vault and cannot weaken the Touch ID gate. They let the
+# Claude Code hooks show the model one plaintext file already sitting on your disk. See lib/grants.sh for why that is a different trade from OPGATE_TTL,
 # which was removed.
 
 cmd_unlock() {
@@ -966,7 +993,9 @@ cmd_unlock() {
   while (( $# )); do
     case "$1" in
       --minutes|-m) [[ $# -ge 2 ]] || die "--minutes needs a number"
-                    require_int "$2" "--minutes"; minutes="$2"; shift 2 ;;
+                    require_int "$2" "--minutes"
+                    [[ "$2" =~ ^0*([0-9]{1,5})$ ]] || die "--minutes caps at $OPGATE_GRANT_MAX_MINUTES"
+                    minutes=$(( 10#${BASH_REMATCH[1]} )); shift 2 ;;
       -h|--help)    usage; exit 0 ;;
       --)           shift; paths+=("$@"); break ;;
       -*)           die "opgate unlock: unknown argument '$1'" ;;
@@ -981,7 +1010,7 @@ cmd_unlock() {
        Run \`opgate scan\` to see which secret files this project has."
 
   # Canonicalise first so the sheet names exactly what the guards will key on.
-  local canons=() p c
+  local canons=() p c rc=0
   for p in "${paths[@]}"; do
     c=$(grant_canonical_path "$p" "$PWD") || die "cannot resolve path: $p"
     canons+=("$c")
@@ -991,29 +1020,36 @@ cmd_unlock() {
   # one Touch ID, so a grant with no matching audit record is visible as a forgery.
   local list; list=$(printf '%s\n' "${canons[@]}")
   gate_require "unlock" "${minutes}m ${#canons[@]} file" \
-    "Open a ${minutes}-minute window so the onepassword hook stops asking about:
+    "Let Claude read these files, secret values included, for ${minutes} minutes:
 $list"
 
   for c in "${canons[@]}"; do
-    grant_open "$c" "$minutes" "unlock" "${CLAUDE_SESSION_ID:-cli}" \
-      && ok "${minutes}m · $c" \
-      || bad "could not open a window for $c"
+    if grant_open "$c" "$minutes" "unlock" "${CLAUDE_SESSION_ID:-cli}"; then ok "${minutes}m · $c"
+    else bad "could not open a window for $c"; rc=1; fi
   done
-  info "\`opgate grants\` lists them, \`opgate lock\` closes them now."
+  info "\`opgate grants\` lists the open windows, \`opgate lock\` closes them now."
+  return "$rc"
 }
 
 cmd_lock() {
   # Tightening never needs approval.
   if (( $# == 0 )); then
-    local n; n=$(grant_revoke_all)
+    local n left=0; n=$(grant_revoke_all) || left=1
     info "closed $n window(s)"
-    return 0
+    (( left )) || return 0
+    bad "at least one window could not be closed: $OPGATE_GRANT_DIR"
+    return 1
   fi
-  local p c rc=0
+  local p c rc=0 closed
   for p in "$@"; do
     case "$p" in -h|--help) usage; exit 0 ;; esac
     c=$(grant_canonical_path "$p" "$PWD") || { bad "cannot resolve path: $p"; rc=1; continue; }
-    if grant_revoke "$c"; then ok "closed · $c"; else bad "no open window for $c"; rc=1; fi
+    closed=0; grant_revoke "$c" || closed=$?
+    case $closed in
+      0) ok "closed · $c" ;;
+      1) bad "no open window for $c"; rc=1 ;;
+      *) bad "could not close the window for $c"; rc=1 ;;
+    esac
   done
   return "$rc"
 }
@@ -1021,7 +1057,7 @@ cmd_lock() {
 cmd_grants() {
   local rows; rows=$(grant_list)
   if [[ -z "$rows" ]]; then
-    info "no open windows — the guards will ask on the next read"
+    info "no open windows: the hooks block a read of a plaintext secret file"
     return 0
   fi
   printf 'LEFT\tORIGIN\tFILE\n'
@@ -1039,6 +1075,7 @@ case "$sub" in
   unlock) cmd_unlock "$@" ;;
   lock)   cmd_lock   "$@" ;;
   grants) cmd_grants "$@" ;;
+  hook)   cmd_hook   "$@" ;;
   run)    cmd_run    "$@" ;;
   exec)   cmd_exec   "$@" ;;
   inject) cmd_inject "$@" ;;
